@@ -51,7 +51,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="GridGuard API",
-    description="AI-Powered Energy Monitoring & Optimization Platform (Hackathon Prototype — Simulated Telemetry)",
+    description="Energy Intelligence Platform — live metering, waste detection, forecasting and optimization for households, facilities and portfolios.",
     version="1.0.0",
     lifespan=lifespan,
 )
