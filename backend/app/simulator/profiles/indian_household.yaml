@@ -1,0 +1,116 @@
+appliances:
+  split_ac_1_5ton:
+    display_name: "Split AC 1.5 Ton (5-Star Inverter)"
+    category: HVAC
+    rated_power_w: 1200
+    base_load_w: 30
+    always_on: false
+    max_continuous_minutes: 480
+    patterns:
+      - hours: [12, 13, 14, 15, 16, 17]
+        multiplier: 0.85
+        noise_std: 45
+      - hours: [22, 23, 0, 1, 2, 3, 4, 5]
+        multiplier: 0.45
+        noise_std: 25
+
+  geyser:
+    display_name: "Storage Water Heater 25L"
+    category: kitchen
+    rated_power_w: 2000
+    base_load_w: 0
+    always_on: false
+    max_continuous_minutes: 60
+    patterns:
+      - hours: [6, 7, 8]
+        multiplier: 0.9
+        noise_std: 30
+      - hours: [18, 19]
+        multiplier: 0.5
+        noise_std: 20
+
+  refrigerator:
+    display_name: "Refrigerator (Frost-Free 260L)"
+    category: kitchen
+    rated_power_w: 180
+    base_load_w: 15
+    always_on: true
+    max_continuous_minutes: null
+    patterns:
+      - hours: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+        multiplier: 0.65
+        noise_std: 25
+
+  ceiling_fan:
+    display_name: "Ceiling Fan (BLDC)"
+    category: HVAC
+    rated_power_w: 35
+    base_load_w: 0
+    always_on: false
+    max_continuous_minutes: null
+    occupancy_correlated: true
+    patterns:
+      - hours: [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+        multiplier: 0.9
+        noise_std: 3
+
+  desert_cooler:
+    display_name: "Desert Evaporative Cooler"
+    category: HVAC
+    rated_power_w: 200
+    base_load_w: 0
+    always_on: false
+    max_continuous_minutes: 360
+    patterns:
+      - hours: [11, 12, 13, 14, 15, 16, 17, 18]
+        multiplier: 0.85
+        noise_std: 15
+
+  mixer_grinder:
+    display_name: "Mixer Grinder 750W"
+    category: kitchen
+    rated_power_w: 750
+    base_load_w: 0
+    always_on: false
+    max_continuous_minutes: 15
+    patterns:
+      - hours: [7, 8, 12, 18, 19]
+        multiplier: 0.25
+        noise_std: 40
+
+  washing_machine:
+    display_name: "Front-Load Washing Machine"
+    category: laundry
+    rated_power_w: 500
+    base_load_w: 0
+    always_on: false
+    max_continuous_minutes: 90
+    patterns:
+      - hours: [8, 9, 10]
+        multiplier: 0.7
+        noise_std: 35
+
+  led_lighting:
+    display_name: "Whole-House LED Lighting"
+    category: lighting
+    rated_power_w: 120
+    base_load_w: 0
+    always_on: false
+    max_continuous_minutes: null
+    occupancy_correlated: true
+    patterns:
+      - hours: [18, 19, 20, 21, 22, 23]
+        multiplier: 0.85
+        noise_std: 10
+
+  wifi_router:
+    display_name: "WiFi Router & ONT"
+    category: electronics
+    rated_power_w: 15
+    base_load_w: 12
+    always_on: true
+    max_continuous_minutes: null
+    patterns:
+      - hours: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+        multiplier: 0.85
+        noise_std: 1

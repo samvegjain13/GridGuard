@@ -1,0 +1,50 @@
+appliances:
+  commercial_hvac:
+    display_name: "VRV Central HVAC Unit"
+    category: HVAC
+    rated_power_w: 5000
+    base_load_w: 150
+    always_on: false
+    max_continuous_minutes: 720
+    occupancy_correlated: true
+    patterns:
+      - hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        multiplier: 0.85
+        noise_std: 180
+
+  office_lighting:
+    display_name: "Commercial LED Panel Array"
+    category: lighting
+    rated_power_w: 800
+    base_load_w: 20
+    always_on: false
+    max_continuous_minutes: null
+    occupancy_correlated: true
+    patterns:
+      - hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        multiplier: 0.90
+        noise_std: 30
+
+  workstation_cluster:
+    display_name: "Workstation & Monitor Cluster"
+    category: electronics
+    rated_power_w: 2400
+    base_load_w: 180
+    always_on: false
+    max_continuous_minutes: null
+    patterns:
+      - hours: [9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+        multiplier: 0.78
+        noise_std: 120
+
+  server_rack:
+    display_name: "On-Premise Server & Network Rack"
+    category: electronics
+    rated_power_w: 3200
+    base_load_w: 2600
+    always_on: true
+    max_continuous_minutes: null
+    patterns:
+      - hours: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+        multiplier: 0.88
+        noise_std: 60
