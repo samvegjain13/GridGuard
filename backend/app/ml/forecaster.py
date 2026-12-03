@@ -5,6 +5,7 @@ from typing import List, Dict, Any
 
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import HistGradientBoostingRegressor
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
@@ -20,6 +21,7 @@ HOLDOUT_DAYS = 7
 BACKTEST_FOLD_ORIGINS = [14, 42, 70, 98]
 SEASONAL_FOLD_ORIGINS = [154, 224, 294, 364]
 MIN_TRAIN_DAYS = 30
+GBM_MIN_TRAIN_DAYS = 64  # lag-14 features need headroom plus enough rows
 # Same-weekday pooling window for the seasonal-profile candidate.
 PROFILE_WINDOW_DAYS = 14
 
@@ -40,6 +42,65 @@ def _dow_matrix(dates) -> np.ndarray:
     """Day-of-week one-hot features (6 dummies, Monday dropped)."""
     dow = pd.to_datetime(pd.Series(list(dates))).dt.day_of_week.values
     return np.column_stack([(dow == k).astype(float) for k in range(1, 7)])
+
+
+def _gbm_feature_row(dates_full: list, work: np.ndarray, temps: np.ndarray | None, t: int) -> list[float] | None:
+    """
+    Feature vector for predicting day index t from data strictly before t:
+    lagged consumption, rolling means, calendar position, optional temperature.
+    """
+    if t < 14:
+        return None
+    d = pd.Timestamp(dates_full[t])
+    row = [
+        float(work[t - 1]), float(work[t - 2]), float(work[t - 7]), float(work[t - 14]),
+        float(np.mean(work[t - 7:t])), float(np.mean(work[t - 14:t])),
+        float(d.day_of_week), float(d.month), float(d.day),
+    ]
+    if temps is not None:
+        row.append(float(temps[t]))
+    return row
+
+
+def _gbm_train(values: np.ndarray, dates_full: list, temps: np.ndarray | None, train_len: int) -> dict | None:
+    """Fit quantile GBMs (5th / 50th / 95th percentile) on pre-train_len days."""
+    X, y = [], []
+    for t in range(14, train_len):
+        row = _gbm_feature_row(dates_full, values, temps, t)
+        if row is None:
+            continue
+        X.append(row)
+        y.append(float(values[t]))
+    if len(X) < 40:
+        return None
+    models = {}
+    for q, name in ((0.05, "lo"), (0.5, "med"), (0.95, "hi")):
+        m = HistGradientBoostingRegressor(
+            loss="quantile", quantile=q, max_iter=300,
+            early_stopping=True, validation_fraction=0.15, random_state=42,
+        )
+        m.fit(X, y)
+        models[name] = m
+    return models
+
+
+def _gbm_recursive_forecast(models: dict, values: np.ndarray, dates_full: list, temps: np.ndarray | None, train_len: int, horizon: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Recursive multi-step forecast: predicted medians feed back as lags."""
+    work = values[:train_len].astype(float).tolist()
+    preds, lows, highs = [], [], []
+    for step in range(horizon):
+        t = train_len + step
+        row = _gbm_feature_row(dates_full, work, temps, t)
+        if row is None:
+            break
+        med = max(0.0, float(models["med"].predict([row])[0]))
+        lo = max(0.0, float(models["lo"].predict([row])[0]))
+        hi = max(lo, float(models["hi"].predict([row])[0]))
+        work.append(med)
+        preds.append(med)
+        lows.append(lo)
+        highs.append(hi)
+    return np.asarray(preds), np.asarray(lows), np.asarray(highs)
 
 
 def _seasonal_profile_forecast(
@@ -250,8 +311,10 @@ class ConsumptionForecaster:
                 origins = list(BACKTEST_FOLD_ORIGINS)
                 if num_days >= 400:
                     origins += SEASONAL_FOLD_ORIGINS
-                cache_key = ("v2", hash(tuple(np.round(series.values, 4))))
+                cache_key = ("v3", hash(tuple(np.round(series.values, 4))))
                 cached = ConsumptionForecaster._BACKTEST_CACHE.get(cache_key)
+                spec_fold_residuals: Dict[str, list] = {}
+                spec_fold_halfwidths: Dict[str, list] = {}
                 if cached is not None:
                     backtest = cached
                 else:
@@ -265,8 +328,6 @@ class ConsumptionForecaster:
                                 break
 
                     spec_folds: Dict[str, list] = {}
-                    spec_fold_residuals: Dict[str, list] = {}
-                    spec_fold_halfwidths: Dict[str, list] = {}
                     for spec_key, order, variant in spec_defs:
                         m_full, m_fut = variants[variant]
                         use_exog = variant != "none"
@@ -308,6 +369,57 @@ class ConsumptionForecaster:
                             spec_folds[spec_key] = folds_spec
                             spec_fold_residuals[spec_key] = residuals
                             spec_fold_halfwidths[spec_key] = halfwidths
+
+                    # Gradient-boosting candidate (quantile GBM on lags,
+                    # rolling means and calendar features — no fitting here
+                    # beyond the per-fold quantile models, which are fast)
+                    if len(series) >= GBM_MIN_TRAIN_DAYS:
+                        temps_series = variants["temp"][0].ravel() if "temp" in variants else None
+                        gbm_folds = []
+                        gbm_residuals, gbm_halfwidths = [], []
+                        gbm_fold_arrays = []
+                        for origin in origins:
+                            train_k = series.iloc[:-origin]
+                            if len(train_k) < GBM_MIN_TRAIN_DAYS:
+                                break
+                            test_k = series.iloc[-origin: -origin + HOLDOUT_DAYS]
+                            if len(test_k) < HOLDOUT_DAYS:
+                                break
+                            try:
+                                models_k = _gbm_train(
+                                    series.values, list(dates), temps_series, len(train_k)
+                                )
+                                if models_k is None:
+                                    break
+                                p_k, lo_k, hi_k = _gbm_recursive_forecast(
+                                    models_k, series.values, list(dates),
+                                    temps_series, len(train_k), HOLDOUT_DAYS,
+                                )
+                                err = test_k.values - p_k
+                                mask = test_k.values > 0.5
+                                covered = np.sum(
+                                    (test_k.values >= lo_k) & (test_k.values <= np.maximum(hi_k, p_k))
+                                )
+                                gbm_folds.append({
+                                    "origin_days_back": origin,
+                                    "mae_kwh": round(float(np.mean(np.abs(err))), 2),
+                                    "rmse_kwh": round(float(np.sqrt(np.mean(err ** 2))), 2),
+                                    "mape_percent": round(float(np.mean(np.abs(err[mask] / test_k.values[mask])) * 100.0), 1) if mask.any() else None,
+                                    "ci_coverage_pct": round(float(100.0 * covered / len(test_k)), 1),
+                                })
+                                gbm_residuals.extend(err.tolist())
+                                gbm_halfwidths.extend(((hi_k - lo_k) / 2.0).tolist())
+                                gbm_fold_arrays.append({
+                                    "err": err.tolist(),
+                                    "hw": ((hi_k - lo_k) / 2.0).tolist(),
+                                    "covered": int(covered),
+                                })
+                            except Exception as exc:
+                                logger.warning("GBM backtest fold -%dd failed: %s", origin, exc)
+                        if gbm_folds:
+                            spec_folds["gbm"] = gbm_folds
+                            spec_fold_residuals["gbm"] = gbm_residuals
+                            spec_fold_halfwidths["gbm"] = gbm_halfwidths
 
                     # Seasonal-profile candidate (no fitting)
                     profile_folds = []
@@ -359,6 +471,18 @@ class ConsumptionForecaster:
                         for r, h in zip(w_res, w_hw) if h and np.isfinite(h) and h > 0
                     ]
                     ci_scale = float(np.quantile(ratios, 0.95)) if len(ratios) >= 10 else 1.0
+                    # Report the coverage of the band the user will actually
+                    # see: the raw band scaled by the conformal factor.
+                    folds_win = spec_folds[winner_key]
+                    if w_res and w_hw and abs(ci_scale - 1.0) > 1e-9:
+                        for fi in range(len(folds_win)):
+                            seg_r = w_res[fi * HOLDOUT_DAYS:(fi + 1) * HOLDOUT_DAYS]
+                            seg_h = w_hw[fi * HOLDOUT_DAYS:(fi + 1) * HOLDOUT_DAYS]
+                            if seg_r and seg_h and len(seg_r) == len(seg_h):
+                                folds_win[fi]["ci_coverage_pct"] = round(
+                                    100.0 * sum(1 for r, h in zip(seg_r, seg_h) if abs(r) <= h * ci_scale)
+                                    / len(seg_r), 1
+                                )
                     backtest = {
                         "winner": winner_key,
                         "candidate_mean_mae": {k: round(v, 2) for k, v in spec_mean_mae.items()},
@@ -381,9 +505,12 @@ class ConsumptionForecaster:
                 covs = [f["ci_coverage_pct"] for f in folds]
                 mae = float(np.mean(maes)) if maes else None
                 rmse = float(np.mean(rmses)) if rmses else None
-                mape = float(np.mean(mapes)) if mapes else None
+                mape = float(np.mean(mapes)) if mapes is not None and len(mapes) > 0 else None
                 worst_mape = max(mapes) if mapes else None
                 coverage = float(np.mean(covs)) if covs else None
+
+                # The fold details already carry conformally-scaled coverage.
+                ci_scale = float(backtest.get("ci_scale", 1.0) or 1.0)
 
                 # ---- Future forecast from the winning model ----
                 if winner_is_profile:
@@ -429,6 +556,80 @@ class ConsumptionForecaster:
                     }
                     return {
                         "forecast_type": "Seasonal Profile Forecast",
+                        "points": points,
+                        "model_info": info,
+                    }
+
+                if winner_key == "gbm":
+                    # Gradient-boosting winner: quantile GBM trained on the
+                    # full history, recursive forecast with conformal scaling.
+                    temps_series = variants["temp"][0].ravel() if "temp" in variants else None
+                    temps_full = None
+                    if temps_series is not None:
+                        temps_full = np.concatenate([
+                            temps_series,
+                            variants["temp"][1].ravel(),
+                        ])
+                    models_full = _gbm_train(
+                        series.values, list(dates) + future_dates, temps_full, num_days
+                    )
+                    p, lo, hi = _gbm_recursive_forecast(
+                        models_full, series.values, list(dates) + future_dates,
+                        temps_full, num_days, forecast_days,
+                    )
+                    ci_scale = float(backtest.get("ci_scale", 1.0) or 1.0)
+                    points = []
+                    for i in range(forecast_days):
+                        med = max(0.0, float(p[i]))
+                        half = abs(float(hi[i]) - float(lo[i])) / 2.0 * ci_scale
+                        points.append({
+                            "date": (last_date + timedelta(days=i + 1)).strftime("%Y-%m-%d"),
+                            "predicted_kwh": round(med, 2),
+                            "lower_bound_kwh": round(max(0.0, med - half), 2),
+                            "upper_bound_kwh": round(med + half, 2),
+                        })
+                    info = {
+                        "model_name": "gbm_quantile_recursive",
+                        "model_version": "1.4.0",
+                        "status": "ready",
+                        "trained_on": "meter_history",
+                        "training_rows": num_days,
+                        "trained_at": now_iso,
+                        "eval_metrics": {
+                            "backtest_folds": len(folds),
+                            "fold_horizon_days": HOLDOUT_DAYS,
+                            "fold_spacing_days": 28,
+                            "mae_kwh": round(mae, 2) if mae is not None else None,
+                            "rmse_kwh": round(rmse, 2) if rmse is not None else None,
+                            "mape_percent": round(mape, 1) if mape is not None else None,
+                            "worst_fold_mape_percent": round(worst_mape, 1) if worst_mape is not None else None,
+                            "ci_coverage_pct": round(coverage, 1) if coverage is not None else None,
+                            "reliability": (
+                                "stable" if (worst_mape is not None and worst_mape <= 15)
+                                else "moderate" if (worst_mape is not None and worst_mape <= 35)
+                                else "volatile" if worst_mape is not None
+                                else "unknown"
+                            ),
+                            "fold_details": folds,
+                            "candidate_mean_mae": backtest.get("candidate_mean_mae"),
+                            "features": "lagged consumption + rolling means + calendar"
+                                        + (" + temperature" if temps_full is not None else ""),
+                            "_disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER,
+                        },
+                        "disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER,
+                    }
+                    info["weather"] = {
+                        "enabled": temps_full is not None,
+                        "source": "site weather (replay)" if temps_full is not None else None,
+                        "regressor": "daily mean temperature",
+                        "selected": (
+                            "temperature included as a model feature"
+                            if temps_full is not None
+                            else "calendar + lag features (no temperature available)"
+                        ),
+                    }
+                    return {
+                        "forecast_type": "ML Forecast (Gradient Boosting)",
                         "points": points,
                         "model_info": info,
                     }

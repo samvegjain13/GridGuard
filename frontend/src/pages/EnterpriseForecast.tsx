@@ -60,8 +60,8 @@ export default function EnterpriseForecast() {
     <div>
       <PageHeader
         eyebrow="Enterprise · ML forecast"
-        title="SARIMAX Predictive Load Forecasting & Demand Modeling"
-        description="Enterprise Edition — 7-day machine learning predictive horizon with 95% Confidence Interval (CI) envelopes."
+        title="Predictive Load Forecasting & Demand Modeling"
+        description="Enterprise Edition — 7-day machine learning predictive horizon with 95% Confidence Interval (CI) envelopes. The backtest picks the best model for your meter."
         accentIcon={<TrendingUp size={14} />}
         actions={
           <>
@@ -77,6 +77,8 @@ export default function EnterpriseForecast() {
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--accent-violet)', marginTop: 6 }}>
             {forecast?.model_info?.model_name === 'seasonal_profile_ensemble' ? (
               <>Seasonal Profile</>
+            ) : forecast?.model_info?.model_name === 'gbm_quantile_recursive' ? (
+              <>Gradient Boosting</>
             ) : (
               <>SARIMAX <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
                 {forecast?.model_info?.eval_metrics?.selected_order
@@ -88,6 +90,8 @@ export default function EnterpriseForecast() {
           <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
             {forecast?.model_info?.model_name === 'seasonal_profile_ensemble'
               ? 'Same-weekday seasonal median — won the backtest'
+              : forecast?.model_info?.model_name === 'gbm_quantile_recursive'
+              ? 'Quantile GBM on lags, calendar & weather — won the backtest'
               : 'Order picked by holdout accuracy · weekly seasonality'}
           </span>
         </div>
@@ -131,11 +135,17 @@ export default function EnterpriseForecast() {
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Exogenous Inputs</span>
           <div style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 6 }}>
-            {forecast?.model_info?.weather?.enabled ? 'Live Weather' : 'History only'}
+            {forecast?.model_info?.weather?.enabled
+              ? forecast?.model_info?.model_name === 'gbm_quantile_recursive'
+                ? 'Weather + lags'
+                : 'Live Weather'
+              : forecast?.model_info?.model_name === 'gbm_quantile_recursive'
+              ? 'Lags + calendar'
+              : 'History only'}
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--signal)', marginTop: 4, display: 'block' }}>
             {forecast?.model_info?.weather?.enabled
-              ? `Daily mean temperature via ${forecast?.model_info?.weather?.source || 'open-meteo'}`
+              ? forecast?.model_info?.weather?.selected || `Daily mean temperature via ${forecast?.model_info?.weather?.source || 'open-meteo'}`
               : forecast?.model_info?.weather?.selected || 'Temperature-free model'}
           </span>
         </div>

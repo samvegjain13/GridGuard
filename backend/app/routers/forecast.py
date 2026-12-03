@@ -156,11 +156,15 @@ async def get_consumption_forecast(
     if weather_ctx:
         forecaster_weather = model_info.get("weather") or {}
         model_info["weather"] = {
-            "enabled": result["forecast_type"].endswith("weather-aware"),
+            "enabled": (
+                forecaster_weather.get("enabled")
+                if forecaster_weather.get("enabled") is not None
+                else result["forecast_type"].endswith("weather-aware")
+            ),
             "city": weather_ctx.get("city"),
-            "source": weather_ctx.get("source"),
+            "source": forecaster_weather.get("source") or weather_ctx.get("source"),
             "forecast_source": weather_ctx.get("forecast_source"),
-            "regressor": "daily mean temperature",
+            "regressor": forecaster_weather.get("regressor") or "daily mean temperature",
             # Why the temperature regressor was kept or rejected (holdout selection)
             "selected": forecaster_weather.get("selected"),
         }
