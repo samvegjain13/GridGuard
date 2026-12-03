@@ -28,6 +28,7 @@ from app.models.budget_setting import BudgetSetting
 from app.services.ghost_detector import GhostConsumptionDetector
 from app.services.energy_score import EnergyScoreService
 from app.services.appliance_health import ApplianceHealthService
+from app.services.org_reports import OrgReportsService
 from app.auth.dependencies import get_current_user, require_tier
 
 router = APIRouter(tags=["Alerts & Insights"])
@@ -181,6 +182,19 @@ async def get_appliance_health(
     or a setting change — hypotheses are suggestions, not diagnoses.
     """
     return await ApplianceHealthService.scan(db, current_user)
+
+
+@router.get("/api/reports/organization")
+async def get_organization_reports(
+    current_user: User = Depends(require_tier(SubscriptionTier.ENTERPRISE)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Live organizational reports, generated from the last 30 days of metered
+    data: energy & emissions summary, building benchmark standings and a
+    peak-demand / anomaly audit.
+    """
+    return await OrgReportsService.compute(db, current_user)
 
 
 @router.get("/api/insights/optimization", response_model=OptimizationResponse)

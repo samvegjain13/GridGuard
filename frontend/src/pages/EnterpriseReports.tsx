@@ -1,104 +1,180 @@
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { FileText, Download, CheckCircle } from 'lucide-react';
+import { FileText, Download, CheckCircle, Clock } from 'lucide-react';
+import api from '../api/client';
 import PageHeader from '../components/ui/PageHeader';
 import { itemVariants } from '../components/ui/PageTransition';
 
-const statusTones: Record<string, { color: string; bg: string }> = {
-  'Audited & Signed': { color: 'var(--accent-emerald)', bg: 'var(--accent-emerald-subtle)' },
-  'Action Plan Active': { color: 'var(--brand-primary)', bg: 'var(--brand-primary-subtle)' },
-  'Needs review': { color: 'var(--signal)', bg: 'var(--signal-subtle)' },
-};
+interface OrgReport {
+  code: string;
+  title: string;
+  period: string;
+  metrics: [string, string][];
+  findings: string[];
+  status: string;
+}
+
+interface ReportsData {
+  period: string;
+  org: { buildings: number; meters: number; total_kwh_30d: number; co2e_tonnes: number; avg_eui: number } | null;
+  reports: OrgReport[];
+  generated_at: string;
+  disclaimer: string | null;
+}
+
+function statusTone(status: string) {
+  if (status === 'Ready') return { color: 'var(--accent-emerald)', bg: 'var(--accent-emerald-subtle)' };
+  if (status === 'Needs review') return { color: 'var(--accent-amber)', bg: 'var(--accent-amber-subtle)' };
+  return { color: 'var(--signal)', bg: 'var(--signal-subtle)' };
+}
+
+function downloadCsv(report: OrgReport) {
+  const rows: string[][] = [
+    ['GridGuard Report', report.code],
+    ['Title', report.title],
+    ['Period', report.period],
+    ['Generated', new Date().toISOString()],
+    [],
+    ['Metric', 'Value'],
+    ...report.metrics.map((m) => [m[0], m[1]]),
+    [],
+    ['Finding'],
+    ...report.findings.map((f) => [f]),
+  ];
+  const csv = rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `GridGuard_${report.code}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function EnterpriseReports() {
-  const reports = [
-    {
-      title: 'October 2026 Executive ESG & Scope 2 Emissions Summary',
-      code: 'ESG-2026-10-HQ',
-      period: '01 Oct 2026 – 31 Oct 2026',
-      totalEnergy: '142,500 kWh',
-      emissions: '116.85 MT CO₂e',
-      euiPerformance: '138 kWh/m² (Top Quartile Benchmark)',
-      status: 'Audited & Signed',
-    },
-    {
-      title: 'Multi-Facility Tariff Peak Demand Surcharge Audit',
-      code: 'TRF-AUD-26-Q3',
-      period: 'Q3 Financial Review',
-      totalEnergy: '418,200 kWh',
-      emissions: '342.92 MT CO₂e',
-      euiPerformance: 'Identified ₹84,000 avoidable maximum demand penalty',
-      status: 'Action Plan Active',
-    },
-    {
-      title: 'HVAC & Chiller Plant Co-Efficient of Performance (COP) Report',
-      code: 'COP-CHILL-NOV',
-      period: '01 Nov 2026 – 28 Nov 2026',
-      totalEnergy: '68,400 kWh',
-      emissions: '56.08 MT CO₂e',
-      euiPerformance: 'Average COP 4.2 across Screw Chillers 1 & 2',
-      status: 'Needs review',
-    },
-  ];
+  const [data, setData] = useState<ReportsData | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api.get('/reports/organization')
+      .then((r) => setData(r.data))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
 
   return (
     <div>
       <PageHeader
         eyebrow="Enterprise · reporting"
-        title="Organizational ESG & Energy Performance Reports"
-        description="Enterprise Edition — Executive board compliance packets, GHG Scope 2 disclosures and facility billing audits."
+        title="Organizational Reports"
+        description="Generated from the last 30 days of your metered data — energy, emissions, benchmarks and anomaly audits. Export any report as CSV."
         accentIcon={<FileText size={14} />}
       />
 
-      {/* Reports Roster */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        {reports.map((rep, idx) => {
-          const tone = statusTones[rep.status] || { color: 'var(--text-secondary)', bg: 'var(--bg-surface-hover)' };
-          return (
-            <motion.div key={idx} variants={itemVariants} className="panel-interactive" style={{ padding: '1.5rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '0.75rem' }}>
-                <div>
-                  <span className="micro-label">{rep.code} • {rep.period}</span>
-                  <h2 className="display-title" style={{ fontSize: '1.05rem', margin: '0.4rem 0 0' }}>
-                    {rep.title}
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  style={{ padding: '0.45rem 0.85rem', fontSize: '0.75rem', flexShrink: 0 }}
-                  onClick={() => alert(`Downloaded simulated report document for ${rep.code}.`)}
-                >
-                  <Download size={13} /> Export PDF / CSV
-                </button>
-              </div>
+      {loading && (
+        <div className="panel" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-tertiary)', fontSize: '0.8125rem' }}>
+          Generating reports from your meter data…
+        </div>
+      )}
 
-              <div className="panel-inset" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', padding: '0.85rem 1rem', margin: '0.75rem 0' }}>
-                <div>
-                  <span className="metric-label">Total Verified Energy</span>
-                  <div className="mono-data" style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--brand-primary)', marginTop: 4 }}>{rep.totalEnergy}</div>
-                </div>
-                <div>
-                  <span className="metric-label">Carbon Impact</span>
-                  <div className="mono-data" style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--signal)', marginTop: 4 }}>{rep.emissions}</div>
-                </div>
-                <div>
-                  <span className="metric-label">Performance Metric</span>
-                  <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 6 }}>{rep.euiPerformance}</div>
+      {!loading && data && (
+        <>
+          {/* Org summary strip */}
+          {data.org && (
+            <motion.div variants={itemVariants} className="panel-elevated corner-ticks" style={{ padding: '1.2rem 1.4rem', marginBottom: '1.3rem', display: 'flex', gap: '1.6rem', flexWrap: 'wrap' }}>
+              <div>
+                <span className="micro-label">Portfolio energy · 30d</span>
+                <div className="mono-data" style={{ fontSize: '1.3rem', fontWeight: 600, color: 'var(--brand-primary)', marginTop: 3 }}>
+                  {Math.round(data.org.total_kwh_30d).toLocaleString()} kWh
                 </div>
               </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
-                <span className="tag" style={{ background: tone.bg, color: tone.color }}>
-                  <CheckCircle size={11} /> {rep.status}
-                </span>
-                <span className="micro-label" style={{ fontSize: '0.5625rem' }}>
-                  Compliant with ISO 50001 Energy Management Standard Specification
-                </span>
+              <div className="divider-v" />
+              <div>
+                <span className="micro-label">Scope 2 emissions</span>
+                <div className="mono-data" style={{ fontSize: '1.3rem', fontWeight: 600, color: 'var(--signal)', marginTop: 3 }}>
+                  {data.org.co2e_tonnes} tCO₂e
+                </div>
+              </div>
+              <div className="divider-v" />
+              <div>
+                <span className="micro-label">Average EUI</span>
+                <div className="mono-data" style={{ fontSize: '1.3rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 3 }}>
+                  {data.org.avg_eui} kWh/m²
+                </div>
+              </div>
+              <div className="divider-v" />
+              <div>
+                <span className="micro-label">Coverage</span>
+                <div className="mono-data" style={{ fontSize: '1.3rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 3 }}>
+                  {data.org.buildings} buildings · {data.org.meters} meters
+                </div>
               </div>
             </motion.div>
-          );
-        })}
-      </div>
+          )}
+
+          {/* Report cards */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {data.reports.map((rep) => {
+              const tone = statusTone(rep.status) || { color: 'var(--text-secondary)', bg: 'var(--bg-surface-hover)' };
+              return (
+                <motion.div key={rep.code} variants={itemVariants} className="panel-interactive" style={{ padding: '1.5rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '0.75rem' }}>
+                    <div>
+                      <span className="micro-label">{rep.code} • {rep.period}</span>
+                      <h2 className="display-title" style={{ fontSize: '1.05rem', margin: '0.4rem 0 0' }}>
+                        {rep.title}
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ padding: '0.45rem 0.85rem', fontSize: '0.75rem', flexShrink: 0 }}
+                      onClick={() => downloadCsv(rep)}
+                    >
+                      <Download size={13} /> Export CSV
+                    </button>
+                  </div>
+
+                  <div className="panel-inset" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', padding: '0.85rem 1rem', margin: '0.75rem 0' }}>
+                    {rep.metrics.map(([label, value]) => (
+                      <div key={label}>
+                        <span className="metric-label">{label}</span>
+                        <div className="mono-data" style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--brand-primary)', marginTop: 4 }}>
+                          {value}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', marginBottom: '0.85rem' }}>
+                    {rep.findings.map((f) => (
+                      <div key={f} style={{ display: 'flex', alignItems: 'flex-start', gap: '0.45rem', fontSize: '0.78125rem', color: 'var(--text-secondary)' }}>
+                        <CheckCircle size={12} color="var(--accent-emerald)" style={{ flexShrink: 0, marginTop: 3 }} />
+                        {f}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
+                    <span className="tag" style={{ background: tone.bg, color: tone.color }}>
+                      {rep.status === 'Ready' ? <CheckCircle size={11} /> : <Clock size={11} />} {rep.status}
+                    </span>
+                    <span className="micro-label" style={{ fontSize: '0.5625rem' }}>
+                      Generated {new Date(data.generated_at).toLocaleString()}
+                    </span>
+                  </div>
+                </motion.div>
+              );
+            })}
+          </div>
+
+          {data.disclaimer && (
+            <div className="mono-data" style={{ marginTop: '1.3rem', fontSize: '0.5625rem', color: 'var(--text-tertiary)', letterSpacing: '0.1em', textAlign: 'center' }}>
+              {data.disclaimer.toUpperCase()}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

@@ -61,7 +61,7 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 | **ENT — Demand Forecasting (SARIMAX)** | ✅ **weather-aware**: open-meteo geocoding + daily mean temperature as SARIMAX exogenous regressor (history for training, forecast temps for the horizon); graceful temperature-free fallback; fitted artifacts persisted via joblib to `data/ml_models/` with `ml_model_meta` tracking (`GET /api/forecast/consumption` → forecast_type "· weather-aware") |
 | **ENT — Energy Benchmarking (EUI)** | ✅ |
 | **ENT — Facility Anomalies** | ✅ (shared with Leak Detective page) |
-| **ENT — Reports** | ✅ (static-ish content — roadmap: generate from real aggregates) |
+| **ENT — Reports** | ✅ **live** (`org_reports.py`: Energy & Emissions summary, Building Benchmark with energy-score ratings, Peak Demand & Anomaly audit — all from 30-day metered aggregates; CSV export per report; `GET /api/reports/organization`) |
 | **ENT — Team & Access** | ✅ |
 | **ENT — Organization Energy Score (area/occupancy-normalized)** | ✅ (added: composite 0-100 per building = EUI efficiency (50) + stability from open alerts (25) + load factor (25); ranked cards with component bars, best/weakest + biggest-lever callouts; `GET /api/insights/energy-score`; `/dashboard/energy-score`) |
 | **Energy Fingerprint (self-baseline learning)** | ⚠️ implicit in baselines; explicit per-customer profiles = roadmap |
