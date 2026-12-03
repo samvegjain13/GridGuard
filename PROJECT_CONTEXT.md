@@ -106,7 +106,6 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 ## 8. Roadmap (remaining, in proposed order)
 
 1. Real dataset importers (UCI/UK-DALE/BDG2) — interface stubs already in `backend/importers/`.
-2. **Appliance Health Intelligence**: extend drift detection with alert generation (currently passive reporting on the Appliance History page).
-3. **Energy Fingerprint**: per-customer learned baselines replacing generic thresholds.
-4. Enterprise Reports from real aggregates.
-5. Walk-forward forecast evaluation (rolling-origin backtest) replacing the single-holdout synthetic check.
+2. **Energy Fingerprint**: per-customer learned baselines replacing generic thresholds.
+3. Walk-forward forecast evaluation (rolling-origin backtest) replacing the single-holdout synthetic check.
+4. SARIMAX ConvergenceWarning: suppress or tune optimizer (maxiter) for cleaner logs.
