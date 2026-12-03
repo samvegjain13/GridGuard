@@ -31,6 +31,8 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
 
   const [orgMetersResolved, setOrgMetersResolved] = useState(false);
   const [hasOrgMeter, setHasOrgMeter] = useState(false);
+  const [orgMeters, setOrgMeters] = useState<any[]>([]);
+  const [buildingName, setBuildingName] = useState<string | null>(null);
 
   useEffect(() => {
     // Analytics endpoints enforce org boundaries. Never fall back to the
@@ -46,12 +48,14 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
       const buildings = Array.isArray(r.data) ? r.data : (r.data.items || []);
       if (buildings.length > 0) {
         setBuildingId(buildings[0].id);
+        setBuildingName(buildings[0].name);
       }
     }).catch(() => {});
 
     // Query THIS org's main meter, not the shared live feed.
     api.get('/meters').then((r) => {
       const meters = Array.isArray(r.data) ? r.data : (r.data.items || []);
+      setOrgMeters(meters);
       const main = meters.find((m: any) => m.meter_type === 'main') || meters[0];
       if (main) {
         setMeterId(main.id);
@@ -68,36 +72,13 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
     }
     if (meterId) {
       api.get(`/analytics/consumption/hourly?meter_id=${meterId}&days_ago=1`)
-        .then((r) => {
-          const items = r.data.items || [];
-          const hasData = items.some((item: any) => item.energy_kwh > 0);
-          if (hasData) {
-            setHourly(items);
-          } else {
-            const fallbackHours = Array.from({ length: 24 }).map((_, h) => {
-              const mult = (h >= 9 && h <= 18) ? 1.8 : (h >= 6 && h <= 21) ? 1.0 : 0.35;
-              return {
-                hour: h,
-                energy_kwh: Number((mult * (1.2 + Math.sin(h / 3) * 0.4)).toFixed(2)),
-                avg_power_w: Math.round(mult * 1250),
-              };
-            });
-            setHourly(fallbackHours);
-          }
-        })
-        .catch(() => {
-          const fallbackHours = Array.from({ length: 24 }).map((_, h) => ({
-            hour: h,
-            energy_kwh: Number(((h >= 9 && h <= 18 ? 2.1 : 0.6) + Math.sin(h / 4) * 0.3).toFixed(2)),
-            avg_power_w: h >= 9 && h <= 18 ? 2100 : 600,
-          }));
-          setHourly(fallbackHours);
-        });
+        .then((r) => setHourly(r.data.items || []))
+        .catch(() => setHourly([]));
     }
   }, [buildingId, meterId]);
 
-  const currentMain = readings.find((r) => r.meter_type === 'main');
-  const currentPower = currentMain ? currentMain.power_w : 3850;
+  const currentMain = meterId ? readings.find((r) => r.meter_id === meterId) : undefined;
+  const currentPower = currentMain?.power_w ?? 0;
   const applianceReadings = readings.filter((r) => r.meter_type === 'appliance');
 
   const pieData = breakdown?.items?.map((item: any, i: number) => ({
@@ -117,15 +98,9 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
   }
 
   const todayKwh = hourly.reduce((sum, h) => sum + (h.energy_kwh || 0), 0);
-  const peakPower = Math.max(...hourly.map((h) => h.avg_power_w || 0), currentPower);
+  const peakPower = hourly.length > 0 ? Math.max(...hourly.map((h) => h.avg_power_w || 0), currentPower) : currentPower;
 
-  const fallbackPie = [
-    { name: 'HVAC', value: 580, color: PALETTE[0] },
-    { name: 'Lighting', value: 240, color: PALETTE[1] },
-    { name: 'Server Pods', value: 390, color: PALETTE[2] },
-    { name: 'Refrigeration', value: 210, color: PALETTE[3] },
-  ];
-  const activePie = pieData.length > 0 ? pieData : fallbackPie;
+  const activePie = pieData;
 
   return (
     <div>
@@ -136,7 +111,7 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
         accentIcon={<Cpu size={14} />}
       />
 
-      <EnergyFlowMap readings={readings} tier="PRO" />
+      <EnergyFlowMap readings={readings} tier="PRO" meters={orgMeters} buildingName={buildingName} />
 
       {/* Ghost power: appliances running in empty rooms */}
       <GhostPowerCard />
@@ -145,9 +120,9 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.3fr) minmax(0, 1.7fr)', gap: '1.25rem', marginBottom: '1.4rem', alignItems: 'start' }}>
         <EnergyPulse
           currentPowerW={currentPower}
-          todayKwh={todayKwh || 48.6}
-          peakDemandW={peakPower || 5200}
-          previousPeriodComparisonPct={-8.4}
+          todayKwh={todayKwh}
+          peakDemandW={peakPower}
+          previousPeriodComparisonPct={0}
         />
 
         <motion.div variants={itemVariants} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '1rem' }}>
@@ -161,7 +136,7 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
           />
           <StatCard
             label="Sub-meters"
-            value={applianceReadings.length || 8}
+            value={applianceReadings.length}
             unit="meters"
             icon={<Cpu size={15} />}
             tone="cyan"
@@ -196,6 +171,11 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
           <span className="display-title" style={{ fontSize: '0.95rem', display: 'block', marginBottom: '0.75rem' }}>Last 30 days</span>
 
           <div style={{ height: 210, width: '100%' }}>
+            {activePie.length === 0 ? (
+              <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-tertiary)', fontSize: '0.78125rem' }}>
+                Loading your appliance breakdown…
+              </div>
+            ) : (
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
@@ -214,6 +194,7 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
                 <Tooltip contentStyle={{ background: chartTokens.tooltipBg, border: `1px solid ${chartTokens.tooltipBorder}`, borderRadius: 8, fontSize: '0.75rem', color: chartTokens.tooltipText }} />
               </PieChart>
             </ResponsiveContainer>
+            )}
           </div>
 
           {/* Legend chips */}
@@ -270,7 +251,7 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
 
       {/* Story + stream */}
       <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '1.4rem', marginBottom: '1.4rem' }}>
-        <DailyEnergyStory tier="PRO" />
+        <DailyEnergyStory meterId={meterId} />
         <LiveEventStream readings={readings} />
       </div>
 
@@ -278,14 +259,14 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
       <motion.div variants={itemVariants} className="panel" style={{ padding: '1.4rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.15rem', flexWrap: 'wrap', gap: '0.6rem' }}>
           <div>
-            <div className="micro-label" style={{ marginBottom: 4 }}>10-second cycles</div>
+            <div className="micro-label" style={{ marginBottom: 4 }}>30-second cycles</div>
             <h3 className="display-title" style={{ fontSize: '1rem', margin: 0 }}>Live appliance readings</h3>
             <span style={{ fontSize: '0.71875rem', color: 'var(--text-tertiary)' }}>
-              Every appliance meter, updated every 10 seconds
+              Every appliance meter, updated every 30 seconds
             </span>
           </div>
           <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--accent-emerald)', letterSpacing: '0.1em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <span className="live-dot" style={{ width: 6, height: 6 }} /> {applianceReadings.length || 8} NODES ACTIVE
+            <span className="live-dot" style={{ width: 6, height: 6 }} /> {applianceReadings.length} NODES ACTIVE
           </span>
         </div>
 

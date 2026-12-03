@@ -22,6 +22,7 @@ import {
   FileText,
   Users,
   CreditCard,
+  Gauge,
   PanelLeftClose,
   PanelLeftOpen,
   LogOut,
@@ -102,6 +103,7 @@ export default function DashboardLayout({ children, connState }: { children: Rea
       ],
       toolTitle: 'Insights',
       tools: [
+        { label: 'Energy Score', path: '/dashboard/energy-score', icon: <Gauge size={15} /> },
         { label: 'Demand Forecasting', path: '/dashboard/forecast', icon: <TrendingUp size={15} />, badge: 'ML' },
         { label: 'Energy Benchmarking', path: '/dashboard/benchmarks', icon: <Award size={15} /> },
         { label: 'Facility Anomalies', path: '/dashboard/leaks', icon: <AlertTriangle size={15} /> },
@@ -330,7 +332,7 @@ export default function DashboardLayout({ children, connState }: { children: Rea
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem' }}>
             <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', letterSpacing: '0.1em' }}>
-              UPDATES EVERY 10S
+              UPDATES EVERY 30S
             </span>
             <ThemeToggle />
             <button

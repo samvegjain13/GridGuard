@@ -22,6 +22,8 @@ class ModelInfo(BaseModel):
         "This model was trained exclusively on simulated data. "
         "Evaluation metrics are computed against synthetic test sets and do not reflect real-world accuracy."
     )
+    weather: Dict[str, Any] | None = None
+    artifact: str | None = None
 
 
 class ForecastResponse(BaseSimulatedResponse):

@@ -6,7 +6,6 @@ import api from '../api/client';
 import StatCard from '../components/StatCard';
 import EnergyFlowMap from '../components/EnergyFlowMap';
 import EnergyPulse from '../components/EnergyPulse';
-import DailyEnergyStory from '../components/DailyEnergyStory';
 import LiveEventStream from '../components/LiveEventStream';
 import PageHeader from '../components/ui/PageHeader';
 import { itemVariants } from '../components/ui/PageTransition';
@@ -17,24 +16,27 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
   const [dailyData, setDailyData] = useState<any[]>([]);
   const [billData, setBillData] = useState<any>(null);
   const [meterId, setMeterId] = useState<string | null>(null);
+  const [orgMeters, setOrgMeters] = useState<any[]>([]);
+  const [buildingName, setBuildingName] = useState<string | null>(null);
   const chartTokens = useChartTokens();
 
+  // Resolve THIS org's meters first — never trust the shared live feed's meter list.
   useEffect(() => {
-    const main = readings.find((r) => r.meter_type === 'main');
-    if (main && main.meter_id !== meterId) {
-      setMeterId(main.meter_id);
-    }
-  }, [readings, meterId]);
+    api.get('/meters').then((r) => {
+      const meters = Array.isArray(r.data) ? r.data : (r.data.items || []);
+      setOrgMeters(meters);
+      const main = meters.find((m: any) => m.meter_type === 'main') || meters[0];
+      if (main) setMeterId(main.id);
+    }).catch(() => {});
+
+    api.get('/org/buildings').then((r) => {
+      const buildings = Array.isArray(r.data) ? r.data : (r.data.items || []);
+      if (buildings.length > 0) setBuildingName(buildings[0].name);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
-    if (!meterId) {
-      api.get('/meters').then((r) => {
-        const meters = Array.isArray(r.data) ? r.data : (r.data.items || []);
-        const main = meters.find((m: any) => m.meter_type === 'main');
-        if (main) setMeterId(main.id);
-      }).catch(() => {});
-      return;
-    }
+    if (!meterId) return;
 
     api.get(`/analytics/consumption/daily?meter_id=${meterId}&days=30`)
       .then((r) => {
@@ -48,9 +50,23 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
       .catch(() => {});
   }, [meterId]);
 
-  const currentMain = readings.find((r) => r.meter_type === 'main');
-  const currentPower = currentMain ? currentMain.power_w : 420;
-  const todayUsage = dailyData.length > 0 ? dailyData[dailyData.length - 1]?.energy_kwh || 12.4 : 12.4;
+  // Live reading for THIS org's main meter only (cross-org leak guard).
+  const ownMainReading = meterId
+    ? readings.find((r) => r.meter_id === meterId)
+    : undefined;
+  const currentPower = ownMainReading
+    ? ownMainReading.power_w
+    : (orgMeters.length === 0 ? readings.find((r) => r.meter_type === 'main')?.power_w ?? 0 : 0);
+  const todayUsage = dailyData.length > 0 ? dailyData[dailyData.length - 1]?.energy_kwh || 0 : 0;
+  // Real peak + day-over-day change from the metered history (no invented constants).
+  const todayPeak = dailyData.length > 0 ? dailyData[dailyData.length - 1]?.peak_power_w ?? 0 : 0;
+  const dayOverDayPct = (() => {
+    if (dailyData.length < 2) return 0;
+    const today = dailyData[dailyData.length - 1]?.energy_kwh ?? 0;
+    const yesterday = dailyData[dailyData.length - 2]?.energy_kwh ?? 0;
+    if (yesterday <= 0) return 0;
+    return Number((((today - yesterday) / yesterday) * 100).toFixed(1));
+  })();
 
   const CustomTooltip = ({ active, payload, label }: any) => {
     if (active && payload && payload.length) {
@@ -73,16 +89,16 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
         accentIcon={<Home size={14} />}
       />
 
-      {/* Signature flow map */}
-      <EnergyFlowMap readings={readings} tier="BASIC" />
+      {/* Signature flow map — built from this org's real meters */}
+      <EnergyFlowMap readings={readings} tier="BASIC" meters={orgMeters} buildingName={buildingName} />
 
       {/* Pulse + key metrics */}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.3fr) minmax(0, 1.7fr)', gap: '1.25rem', marginBottom: '1.4rem', alignItems: 'start' }}>
         <EnergyPulse
           currentPowerW={currentPower}
           todayKwh={todayUsage}
-          peakDemandW={2400}
-          previousPeriodComparisonPct={-4.2}
+          peakDemandW={todayPeak}
+          previousPeriodComparisonPct={dayOverDayPct}
         />
 
         <motion.div variants={itemVariants} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '1rem', alignContent: 'stretch' }}>
@@ -92,7 +108,7 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
             unit="W"
             icon={<Zap size={15} />}
             tone="amber"
-            subtext="10-second meter tick"
+            subtext="30-second meter tick"
           />
           <StatCard
             label="Today's usage"
@@ -136,14 +152,13 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
         </div>
 
         <div style={{ height: 260, width: '100%' }}>
+          {dailyData.length === 0 ? (
+            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-tertiary)', fontSize: '0.78125rem' }}>
+              Loading your usage history…
+            </div>
+          ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={dailyData.length > 0 ? dailyData : [
-              { date: '2026-11-01', energy_kwh: 11.2 },
-              { date: '2026-11-08', energy_kwh: 13.5 },
-              { date: '2026-11-15', energy_kwh: 12.1 },
-              { date: '2026-11-22', energy_kwh: 14.8 },
-              { date: '2026-11-28', energy_kwh: 12.4 },
-            ]}>
+            <AreaChart data={dailyData}>
               <defs>
                 <linearGradient id="basicKwhGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor={chartTokens.primary} stopOpacity={0.3} />
@@ -157,14 +172,13 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
               <Area type="monotone" dataKey="energy_kwh" stroke={chartTokens.primary} strokeWidth={2} fillOpacity={1} fill="url(#basicKwhGrad)" name="Energy" />
             </AreaChart>
           </ResponsiveContainer>
+          )}
         </div>
       </motion.div>
 
-      {/* Story + stream */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '1.4rem' }}>
-        <DailyEnergyStory tier="BASIC" />
-        <LiveEventStream readings={readings} />
-      </div>
+      {/* Live event stream — the daily story card needs PRO-gated hourly data,
+          so it only appears on tiers that have that endpoint. */}
+      <LiveEventStream readings={readings} />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { History, Cpu } from 'lucide-react';
+import { History, Cpu, HeartPulse } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import api from '../api/client';
 import PageHeader from '../components/ui/PageHeader';
@@ -14,11 +14,40 @@ interface DailyPoint {
   energy_kwh: number;
 }
 
+interface HealthItem {
+  appliance_name: string;
+  category: string;
+  meter_id: string;
+  days_observed: number;
+  avg_daily_kwh: number;
+  change_pct_per_week: number;
+  health: 'healthy' | 'watch' | 'drifting up' | 'drifting down' | 'improving';
+  est_monthly_delta_kwh: number;
+  est_monthly_delta_inr: number;
+  hypothesis: string;
+}
+
+function healthMeta(health: string) {
+  switch (health) {
+    case 'drifting up':
+      return { color: 'var(--accent-rose)', label: 'Drifting up' };
+    case 'watch':
+      return { color: 'var(--accent-amber)', label: 'Watch' };
+    case 'improving':
+      return { color: 'var(--accent-emerald)', label: 'Improving' };
+    case 'drifting down':
+      return { color: 'var(--signal)', label: 'Using less' };
+    default:
+      return { color: 'var(--accent-emerald)', label: 'Healthy' };
+  }
+}
+
 export default function ApplianceHistory() {
   const chartTokens = useChartTokens();
   const [appliances, setAppliances] = useState<{ id: string; name: string; total30: number | null }[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [daily, setDaily] = useState<DailyPoint[]>([]);
+  const [health, setHealth] = useState<HealthItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -50,6 +79,11 @@ export default function ApplianceHistory() {
       if (list.length > 0) setSelected(list[0].id);
       setLoading(false);
     });
+
+    // Appliance health (gradual drift detection)
+    api.get('/insights/appliance-health')
+      .then((r) => setHealth(r.data.items || []))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -61,6 +95,8 @@ export default function ApplianceHistory() {
   }, [selected]);
 
   const selectedName = appliances.find((a) => a.id === selected)?.name || '';
+  const healthOf = (meterId: string | null) => health.find((h) => h.meter_id === meterId) || null;
+  const selectedHealth = healthOf(selected);
   const total30 = daily.reduce((s, d) => s + (d.energy_kwh || 0), 0);
   const avgDay = daily.length > 0 ? total30 / daily.length : 0;
   const peakDay = daily.reduce<DailyPoint | null>((best, d) => (!best || d.energy_kwh > best.energy_kwh ? d : best), null);
@@ -83,7 +119,7 @@ export default function ApplianceHistory() {
       <PageHeader
         eyebrow="My appliances · history"
         title="Appliance History"
-        description="Pick an appliance and see exactly how much power it used each day."
+        description="Daily usage per appliance, with health trends that catch slow changes early."
         accentIcon={<History size={14} />}
       />
 
@@ -130,8 +166,16 @@ export default function ApplianceHistory() {
                       background: active ? 'var(--brand-primary-subtle)' : 'var(--bg-surface)',
                     }}
                   >
-                    <span style={{ fontSize: '0.78125rem', fontWeight: active ? 600 : 500, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {a.name}
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>
+                      {(() => {
+                        const h = healthOf(a.id);
+                        if (!h) return null;
+                        const dot = healthMeta(h.health).color;
+                        return <span title={healthMeta(h.health).label} style={{ width: 7, height: 7, borderRadius: '50%', background: dot, flexShrink: 0 }} />;
+                      })()}
+                      <span style={{ fontSize: '0.78125rem', fontWeight: active ? 600 : 500, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {a.name}
+                      </span>
                     </span>
                     {a.total30 !== null && (
                       <span className="mono-data" style={{ fontSize: '0.625rem', color: active ? 'var(--brand-primary)' : 'var(--text-tertiary)', flexShrink: 0 }}>
@@ -203,6 +247,54 @@ export default function ApplianceHistory() {
             {daily.length === 0 && (
               <div style={{ textAlign: 'center', padding: '1rem', color: 'var(--text-tertiary)', fontSize: '0.75rem' }}>
                 No daily history for this appliance yet — new meters need a little time to collect data.
+              </div>
+            )}
+
+            {/* Health block (gradual drift detection) */}
+            {selectedHealth && (
+              <div
+                className="rise-in"
+                style={{
+                  marginTop: '1rem',
+                  padding: '0.85rem 1rem',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'var(--bg-inset)',
+                  border: `1px solid ${healthMeta(selectedHealth.health).color}`,
+                  borderLeftWidth: 3,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '0.8rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ flex: '1 1 220px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: 4 }}>
+                    <HeartPulse size={14} color={healthMeta(selectedHealth.health).color} />
+                    <span className="micro-label">Appliance health</span>
+                    <span className="tag" style={{ background: `color-mix(in srgb, ${healthMeta(selectedHealth.health).color} 12%, transparent)`, color: healthMeta(selectedHealth.health).color }}>
+                      {healthMeta(selectedHealth.health).label}
+                    </span>
+                  </div>
+                  <div className="mono-data" style={{ fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
+                    {selectedHealth.change_pct_per_week > 0 ? '▲' : '▼'} {Math.abs(selectedHealth.change_pct_per_week)}% per week
+                    <span style={{ color: 'var(--text-tertiary)', fontSize: '0.6875rem', marginLeft: 6 }}>
+                      vs its own 28-day baseline
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
+                    {selectedHealth.hypothesis}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                  <span className="micro-label">Pace</span>
+                  <div className="mono-data" style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 3 }}>
+                    {selectedHealth.change_pct_per_week > 0 ? '+' : ''}
+                    {selectedHealth.est_monthly_delta_kwh} kWh
+                  </div>
+                  <span style={{ fontSize: '0.65625rem', color: 'var(--text-tertiary)' }}>
+                    ≈ ₹{selectedHealth.est_monthly_delta_inr} / month
+                  </span>
+                </div>
               </div>
             )}
           </motion.div>

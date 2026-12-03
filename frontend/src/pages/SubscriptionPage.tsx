@@ -44,7 +44,7 @@ const PLANS = [
     id: 'ENTERPRISE',
     name: 'Enterprise',
     tagline: 'One view for your whole organization',
-    price: 'Custom',
+    price: 'Flexible',
     per: 'pricing',
     setup: 'Pricing depends on your number of buildings, floors, rooms and devices.',
     icon: <Building2 size={18} />,

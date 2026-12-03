@@ -262,7 +262,7 @@ function Building3D({ building, offsetX, dark, stage, tier, show }: {
               borderRadius: 5, padding: '3px 8px',
             }}>
               {tier === 'ENTERPRISE' ? 'BUILDING METER' : 'GRIDGUARD UNIT'}
-              {stage >= 1 ? ' · 10s' : ''}
+              {stage >= 1 ? ' · 30s' : ''}
             </div>
           </Html>
         </group>

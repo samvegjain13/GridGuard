@@ -34,7 +34,7 @@ export function useRealtimeData() {
           setReadings(data.readings);
         }
       } catch {}
-    }, 10000);
+    }, 30000);
   }, []);
 
   const trySSE = useCallback(async () => {

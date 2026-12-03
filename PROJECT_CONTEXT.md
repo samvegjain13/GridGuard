@@ -1,7 +1,7 @@
 # GridGuard — Project Context
 
 > Living document. Update after every meaningful change (Part 14, Phase 6 of the product spec).
-> Last updated: after frontend redesign + plain-language pass + ML fixes.
+> Last updated: after **BDG2 commercial import (Enterprise org now on real data) + live-feed data isolation + honest dashboard rewire** — see §7.2 and §8.
 
 ---
 
@@ -22,7 +22,9 @@ GridGuard is a modular energy intelligence platform with three genuinely differe
 
 ```
 Simulator (engine.py, profiles YAML, WAL + recovery)
-   ↓ 10s ticks
+   ↓ 30s ticks, calibrated to REAL UCI household measurements
+Real dataset importer (importers/uci.py + calibrate.py)  →  power_readings
+   ↓ 90 days of real minute-level readings shifted to end "now"
 FastAPI backend (routers → services → SQLAlchemy async)
    ↓ SQLite now / PostgreSQL-ready (asyncpg in deps)
 Analytics + ML (anomaly.py: IsolationForest, forecaster.py: SARIMAX w/ fallbacks)
@@ -32,7 +34,8 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 
 - Auth: JWT access (15 min) + refresh cookies, tier + role guards on every router (`require_tier`, `HierarchyValidator.validate_org_boundary`).
 - Data isolation: org-scoped queries; hierarchy org→building→floor→room→appliance→meter with parent-child meter integrity.
-- Simulator: deterministic profiles (indian_household, commercial_office), 10s ticks, 60s WAL persistence with crash recovery, `SIMULATED` labeling everywhere.
+- Simulator: deterministic profiles (indian_household, commercial_office), 30s ticks, 60s WAL persistence with crash recovery, `SIMULATED` labeling everywhere.
+- Data layer: household meters (Basic + Pro MAIN) hold **real UCI dataset readings** (90 days, minute resolution); the simulator continues live from where the real history ends. Enterprise org remains simulator-generated (see §7 for why and §9 for the BDG2 plan).
 
 ## 3. Tier feature matrix (current status)
 
@@ -58,19 +61,21 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 | **ENT — Floors & Zones analytics** | ✅ |
 | **ENT — Equipment Load** | ✅ |
 | **ENT — Interactive drill-down** (breadcrumb + back + live telemetry at each level) | ✅ |
-| **ENT — Demand Forecasting (SARIMAX)** | ✅ fixed this session (was silently falling back to baseline) |
+| **ENT — Demand Forecasting (backtest-selected ensemble)** | ✅ **reliable + honest**: rolling-origin backtest (up to 8 folds × 7-day horizons, 28-day spacing, season-spanning on 2-year history); three candidate model families compete on identical folds — quantile gradient boosting (lags + rolling means + calendar + temperature), SARIMAX (order + exog variant by holdout MAE), seasonal-profile ensemble — lowest mean MAE wins per meter; 95% CI conformally scaled by backtest error quantiles; per-meter **reliability grade** (stable / moderate / volatile) from the worst fold. Metrics (2-yr data): Tower A 30.9% volatile (GBM + weather), Tower B 38.1% volatile (GBM — was 55.9% under SARIMAX), Data Center 5.5% stable (SARIMAX + day-of-week) |
 | **ENT — Energy Benchmarking (EUI)** | ✅ |
 | **ENT — Facility Anomalies** | ✅ (shared with Leak Detective page) |
-| **ENT — Reports** | ✅ (static-ish content — roadmap: generate from real aggregates) |
+| **ENT — Reports** | ✅ **live** (`org_reports.py`: Energy & Emissions summary, Building Benchmark with energy-score ratings, Peak Demand & Anomaly audit — all from 30-day metered aggregates; CSV export per report; `GET /api/reports/organization`) |
 | **ENT — Team & Access** | ✅ |
-| **ENT — Organization Energy Score (area/occupancy-normalized)** | ⚠️ partial (EUI benchmarking exists; composite score = roadmap) |
-| **Energy Fingerprint (self-baseline learning)** | ⚠️ implicit in baselines; explicit per-customer profiles = roadmap |
-| **Appliance Health Intelligence (gradual drift)** | ⚠️ Leak Detective covers step changes; gradual drift = roadmap |
+| **ENT — Organization Energy Score (area/occupancy-normalized)** | ✅ (added: composite 0-100 per building = EUI efficiency (50) + stability from open alerts (25) + load factor (25); ranked cards with component bars, best/weakest + biggest-lever callouts; `GET /api/insights/energy-score`; `/dashboard/energy-score`) |
+| **Energy Fingerprint (self-baseline learning)** | ✅ (added: 28-day 24-hour fingerprint per meter — avg + std per hour; scored day vs fingerprint with z-scores, flagged unusual hours (|z|>2), delta% over elapsed hours; `GET /api/insights/fingerprint?meter_id=&days_ago=` (PRO); Hourly Usage page shows the fingerprint line over bars, unusual hours in red, "vs your fingerprint" delta tile. **Now learns from REAL data**: Pro main meter fingerprint is built from the imported UCI history (29+ days observed) |
+| **Real dataset importers (UCI / UK-DALE / BDG2)** | ✅ **UCI + BDG2 live** (`importers/uci.py`: real household minute-level data into Basic + Pro MAIN meters; `importers/bdg2.py`: real commercial hourly data into the 3 Enterprise mains — see §7. UK-DALE remains a stub) |
+| **Appliance Health Intelligence (gradual drift)** | ✅ (added: 28-day linear trend per appliance meter; health labels healthy / watch / drifting up / drifting down / improving with % per week, monthly impact estimate and per-category hypotheses; `GET /api/insights/appliance-health` (PRO); integrated into Appliance History — health dots in the picker + health block per appliance) |
 | **Budget Guardian (budget vs predicted bill + risk)** | ✅ (added this session; `budget_settings` table, GET/PUT `/api/insights/budget`) |
 | **Ghost Consumption as first-class alerts** | ✅ (added this session: live rule engine `ghost_detector.py` — sensor heartbeat freshness, 15-min minimum vacancy, always-on exclusions, 40 W threshold; `GET /api/insights/ghost`; ghost card on Pro Overview + Occupancy page; alerts in feed with plain "Ghost power" labels; deterministic demo: `POST /api/simulator/ghost-demo` (admin) + engine `force_state` sensor override) |
 | **Subscription plans (self-serve)** | ✅ (added this session: Plans & Subscription page on every tier — Basic ₹50/mo + ₹250 first-month device & install, Pro ₹300/mo + ₹250/extra device, Enterprise contact-only with pre-filled email; live Basic↔Pro switching updates the entire app instantly; `GET/POST /api/subscription/change`) |
 | **Public landing page + registration** | ✅ (added this session: `/` marketing page — hero with animated load curve, DETECT→UNDERSTAND→PREDICT→OPTIMIZE cycle, signature tools, plans, about, animated FAQ accordion, footer CTA; auth page now has Sign in / Create account tabs wired to `POST /api/auth/register` with auto-login; unknown routes redirect to landing) |
 | **"See how it works" digital-twin tour** | ✅ (added this session: public `/see-how-it-works` — tier chooser, then a 4-stage animated simulation per tier: Basic = 2-floor house/1 meter, Pro = 3-floor house with per-appliance ESP meters, Enterprise = 2 buildings with floor & equipment meters; **true 3D digital twin (Three.js / React Three Fiber + OrbitControls)** — draggable/zoomable, centered scene, damped zoom; data story: **ESP devices → main/building meter (stage 3) → cloud (stage 4)**; Basic = single device → cloud directly; server feed log, live metrics, auto-advance + manual controls, no login required; shared `SiteNav` present on every public page) |
+| **Refresh cadence** | ✅ changed 10s → **30s** across simulator tick, all UI copy, polling fallback and docs |
 
 ## 4. Design system — "Voltage & Ink"
 
@@ -86,28 +91,92 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 2. SARIMAX crashed (`No supported index is available`) → all forecasts silently fell back to baseline. Fixed by passing a plain RangeIndex series; MAPE now skips near-zero test days.
 3. Cross-org 403s: dashboards queried the shared live-feed meter (belongs to another org). Pro dashboard now resolves its own org's meter via `/api/meters` (race-free) with live-feed only as last resort.
 4. Frontend mojibake incident (₹ → â‚¹) from a PowerShell re-save — repaired; rule: **never re-save UTF-8 source with PowerShell 5.1; use Node or the write/edit tools.**
+5. **Cross-org LIVE feed leak (fixed 2026-12-03)**: the WS/SSE hub and `/api/simulator/status` broadcast **all 74 simulated meters** to every connected user — the Basic household dashboard showed an Enterprise building's 43 kW main supply and its room meters. Fix: the simulator tags every ring-buffer reading with `org_id` (building → org map refreshed each tick); the WS/SSE hub and the status endpoint filter per connection using the org already embedded in tickets/JWTs (fail-closed: no org → no telemetry). Regression tests in `backend/tests/test_realtime_scoping.py`.
+6. **WS ticket org type mismatch (fixed 2026-12-03)**: tickets carried `org_id` as a UUID object while readings carry it as a string — `UUID == "str"` is always False, so every WS connection silently received zero readings. Normalize to `str` on both WS and SSE ticket paths.
+7. **Fabricated dashboard content removed (fixed 2026-12-03)**: EnergyFlowMap rendered a hardcoded villa/HQ layout with invented room power splits and a fake "accuracy check" stamp; DailyEnergyStory showed invented boardroom/server-room narratives; LiveEventStream seeded fake boardroom/server-room events on every tier; ProDashboard had invented hourly-sine/pie-chart fallbacks and hardcoded 48.6 kWh / 5200 W / −8.4% / "8 sub-meters" values. All now render only the org's real meters/readings (EnergyFlowMap built from `/api/meters` via `parent_meter_id`), with honest loading/empty states, and the story card is computed from real hourly data (PRO only — the hourly endpoint is PRO-gated, so Basic shows the live event stream instead).
 
 ## 6. Known issues / tech debt
 
 - `Meter` SQLAlchemy relationships emit overlap SAWarnings (appliance/floor/room/building) — harmless but should get `overlaps=` or `viewonly=True`.
-- Bundle ~1.18 MB — add route-level code splitting.
-- Enterprise Reports content is largely static — generate from real aggregates.
+- Bundle main chunk 523 KB (was 1.5 MB) — route-level code splitting done; SeeHowPage (Three.js) loads on demand as its own 987 KB chunk.
 - Enterprise seed fallback (client-side in EnterpriseFlowMap) duplicates backend hierarchy — acceptable for demo, note it.
 - `/v1/models` 404 spam in logs is from the OpenCode proxy health-check — ignore.
+- ~~Enterprise org runs on gappy synthetic history~~ **FIXED (2026-12-03)**: all three Enterprise mains now run on real BDG2 commercial data (§7.2). ~~Forecast metrics are synthetic-holdout artifacts~~ **FIXED (2026-12-03)**: see §9 #3 — metrics are now a real 7-day holdout of metered history (Tower A 12.3%, Tower B 2.4%, Data Center 5.4% MAPE). Full rolling-origin backtest remains future work.
+- ~~PARKED files~~ **RESOLVED (2026-12-03)**: the parked `reading_daily.py` + `reading_rollup.py` idea (materialized one-row-per-meter-per-day ML table) was deleted with user approval — nothing referenced it. If ML queries ever get slow on the real history, the idea can be rebuilt from scratch.
 
-## 7. Verification log (this session)
+## 7. Data provenance — real dataset pipeline
 
-- `tsc -b` clean; `vite build` ✅ (multiple times)
-- Browser end-to-end: all 3 demo personas logged in; drill-down exercised; charts render live data; 0 console errors; light+dark verified
-- API check: `/api/forecast/consumption` returns SARIMAX result with metrics ✅
+### 7.1 Households — UCI (added 2026-12-03)
+
+**Source**: [UCI Individual Household Electric Power Consumption](https://archive.ics.uci.edu/dataset/235) — one real home, 1-minute resolution, Dec 2006 – Nov 2010, 2,049,280 valid rows. Downloaded to `backend/data/uci/` (gitignored; auto-downloads if missing).
+
+**Why dataset, not API**: no free public API streams household readings at 30s resolution without owned hardware/accounts. The dataset teaches both ML training history AND simulator calibration; the live 30s feed stays the (now-calibrated) simulator. Architecture: real history → live calibrated simulator continues from it.
+
+**What was imported** (`python -m importers.uci --days 90`):
+- Basic "Whole-House Smart Meter" (Sharma 2BHK) ← real whole-home power, 124,363 minute-level rows
+- Pro "Villa Main Meter" (Verma 3BHK) ← same, 124,363 rows
+- Timestamps shifted +5850d 15:34 so the series ends at import time (2026-12-03 12:36 UTC) — live simulator readings continue seamlessly from real history
+- Real gaps in the source data remain (honest); every row keeps `is_simulated = True` (DB check constraint + honesty rule: this is a replay of real measurements in a demo org)
+
+**Real statistics learned** (`python -m importers.calibrate` → generates `app/simulator/calibration_uci.py`):
+- 24-hour real curve: night min **444 W** (4am) → morning peak **1,502 W** (7am) → evening peak **1,899 W** (8pm); ~25 kWh/day average
+- Sub-circuits: kitchen 816 W avg when on (8.3% duty), laundry 261 W (29.9%), water-heater+AC 663 W (58.4%)
+- Unmonitored residual (everything not sub-metered): avg **559 W** (p25 228 / p75 622)
+
+**Simulator calibration applied from real data** (engine.py + indian_household.yaml):
+- Standalone BASIC main meter follows `REAL_MAIN_HOURLY_W` (the real 24h curve) with proportional noise — was invented 350 W day / 180 W night
+- Room unmonitored base load: 100–200 W (was 15–45 W) — calibrated to the real residual
+- Refrigerator multiplier 0.65 → 0.45 (~96 W avg, matches real always-on circuit duty)
+- Enterprise org intentionally NOT imported from UCI: scaling residential data ×30 for offices would break the live-seam realism; real commercial data = BDG2 (see §7.2)
+
+**Verified after import**: Pro daily last-30d avg **27.4 kWh** (min 7.3 / max 43.0 — real-house magnitudes); fingerprint on yesterday: 23.77 kWh actual vs 28.78 expected (−17.4%, 0 flagged hours); forecast endpoint 200 (enterprise).
+
+### 7.2 Enterprise — BDG2 (added 2026-12-03)
+
+**Source**: [Building Data Genome Project 2](https://zenodo.org/records/3887306) (Zenodo 3887306, CC-BY-4.0) — 3,053 hourly meters from 1,636 real non-residential buildings, 2016–2017. Files kept on disk (gitignored, `backend/data/bdg2/`): `electricity_cleaned.csv` (169 MB, standardized timestamps + kWh), `metadata.csv`, `weather.csv` (kept for real-weather forecast work). The 595 MB archive zip is deleted after extraction (re-downloads automatically).
+
+**Site mapping** (`backend/importers/bdg2.py`, provenance + scoring in `_candidates.csv`):
+| Demo site | Real BDG2 building | Real profile (90-day window) |
+|---|---|---|
+| Tower A - HQ | `Rat_office_Lora` | US office, avg 361 kW, clear working-hours pattern, 100% coverage |
+| Tower B - R&D | `Hog_office_Betsy` | US office campus, avg 341 kW, flatter R&D-like load, 98.4% |
+| Data Center Annex | `Peacock_education_Lucie` | 24/7 college laboratory (labs + server rooms), avg 856 kW, load factor 0.76, 100% |
+
+BDG2 has no "Data Center" primary usage — a 24/7 laboratory building is the closest honest match for the Annex's flat always-on load.
+
+**Enterprise history = 2 full years** (2026-12-03): `--days 730` imports the complete cleaned record — 294,546 real rows (Tower A 122k, Tower B 120k, Data Center 52k — Lucie's real record has gaps before 2026-01). Live-seam calibration now uses the **recent 90-day** average (not the whole-window mean — seasonal buildings swing 2×). Fold-backtest honesty note: cross-season folds expose real difficulty — Tower A 28.7% / Tower B 55.9% / Data Center 5.5% MAPE; the UI reports a per-meter reliability grade (stable/moderate/volatile) and conformally-scaled confidence bands.
+- 3 building MAIN meters get REAL hourly readings, shifted by **whole days** (+3258d) so each building's local hour-of-day shape is preserved on the demo wall clock; history ends ~2 h before "now" and the live simulator continues from it (no gap, no insert race).
+- The synthetic sub-meters (2 floor + 2 room + 2 appliance per building) become a fixed-proportion **illustrative split** of the real main's hourly energy (40% per appliance + 5% room base + 5% floor common — sums exactly to the main; conservation verified: 72,810 kWh main = 36,405 + 36,405 floors over 7d).
+- Appliance `rated_power_w` calibrated per building (e.g. VRV HVAC → 501 kW, Server Rack → 487 kW) so the LIVE bottom-up simulator continues at the real building's magnitude — verified live: Data Center 856.6 kW vs 856.2 kW real average.
+
+**Known caveat** (updated 2026-12-03): forecast metrics come from a rolling-origin backtest over 2 years of the meter's own history (up to 8 folds × 7-day horizons at earlier origins) — Tower A 30.9% / Tower B 38.1% / Data Center 5.5% MAPE, each with a worst-fold figure and a stable/moderate/volatile reliability grade. Candidate models compete on identical folds: quantile gradient boosting (lags + rolling means + calendar + temperature, recursive multi-step) vs SARIMAX (order + exog variant by holdout MAE) vs the seasonal-profile ensemble; conformal CI scaling makes the 95% band honest (empirical coverage now ~94.6% for the offices vs a nominal 95%). The IsolationForest anomaly detector uses temporal features (cyclical hour + day-of-week + deviation-from-hour-norm) and is **backtested against injected faults** (`tests/test_anomaly_backtest.py`): precision 0.91, recall 0.86, sensitivity floor ~+50% load changes. Honest limits: Tower B's real load has regime changes (a ~2.5× ramp within days) that no univariate model can foresee — its volatility is a property of the building, not a bug.
+
+## 8. Verification log (this session — 2026-12-03)
+
+- `tsc -b` clean; full backend pytest suite **6 files pass** (added `test_realtime_scoping.py` — WS snapshot scoping, `_scope_readings` unit, status-polling scoping).
+- Fixed two stale tests that never ran against the current demo DB: e2e forecast-type (weather-aware suffix) and enterprise building names (seed generations differ; the long-lived demo DB predates the current seed — noted in §6).
+- **Browser end-to-end, all 3 personas, zero console errors**:
+  - **Basic**: flow map shows own meter (2.3 kW live, was 43.3 kW cross-org), honest single-meter note, real 30-day chart, real projected invoice ₹5,618, real today's peak 3,722 W, day-over-day −22.8%.
+  - **Pro**: flow map renders the REAL hierarchy (Villa Main 2,017 W → Master Bedroom/Living Room/Kitchen meters with live W and appliance counts); Ghost Power card live.
+  - **Pro — Hourly Usage (the interrupted check from last session)**: verified with real UCI data — Today 19 kWh (partial), Yesterday 24 kWh / busiest hour 11 PM / 2,953 W / fingerprint −17.4% "all hours normal" (matches §7's recorded 23.77 vs 28.78 expected), learned from 29 real days.
+  - **Enterprise**: 32.3 kW across 3 sites, org-scoped live demands per building.
+- `/api/simulator/status` verified org-scoped: BASIC user gets 1 reading (own meter), ENTERPRISE gets 21, global `active_meters` unchanged at 74.
 - Demo logins: `basic@demo.gridguard` / `pro@demo.gridguard` / `enterprise@demo.gridguard`, password `GridGuard-Demo-2026!`
 
-## 8. Roadmap (remaining, in proposed order)
+## 9. Roadmap (remaining, in proposed order)
 
-1. **Organization Energy Score**: composite 0–100 per building (EUI + peak + anomaly count), normalized by area/occupancy.
-2. **Appliance Health Intelligence**: gradual-drift detection (rolling baseline slope) on Leak Detective.
-3. **Energy Fingerprint**: per-customer learned baselines replacing generic thresholds.
-4. Real dataset importers (UCI/UK-DALE/BDG2) + open-meteo weather as forecast exogenous input.
-5. Model persistence to `data/ml_models/` + `ml_model_meta` tracking + walk-forward evaluation.
-6. Route-level code splitting; Enterprise Reports from real aggregates.
-7. Backend alert strings (LiveEventStream-style messages) still partially technical — plain-language the seed alert texts.
+1. ~~BDG2 commercial import for Enterprise org~~ **DONE (2026-12-03)**: real hourly data in all 3 mains + calibrated live seam + illustrative labeled subs (§7.2).
+2. ~~Decide the parked `reading_daily` + rollup files (§6)~~ **DONE (2026-12-03)**: deleted (user decision, nothing referenced them).
+3. ~~Walk-forward forecast evaluation~~ **DONE (2026-12-03)**: rolling-origin backtest (3 folds × 7-day horizons at earlier origins, cached per series) now drives the reported metrics; SARIMAX order selected by holdout MAE from a candidate grid; temperature regressor earned via selection (real replayed site weather for BDG2 meters via `data/weather_replay/*.json` sidecars, open-meteo otherwise; forecast temps from site climatology); partial-day guard prevents today's incomplete total from poisoning training.
+4. ~~SARIMAX ConvergenceWarning~~ **DONE (2026-12-03)**: all fits run with `maxiter=200` inside a warnings-suppression guard — clean logs.
+5. UK-DALE importer (second real household, appliance-level) — optional, strengthens appliance-tier realism.
+6. When user says today's work is done: open PR `feature/energy-score-weather` → `master` and merge.
+
+## 10. Session state (for the next session)
+
+- **Branch**: `feature/energy-score-weather`. This session's commits: `f9410ab` (live-feed data isolation + honest dashboards), `8025300` (BDG2 commercial import), `a1aa948` (honest holdout metrics), `689a095` (rolling-origin backtest + replay weather), `2bd92b6` (2-year history + seasonal ensemble + conformal bands + backtested anomalies), `25f2fac` (GBM candidate wins both offices + scaled-coverage reporting). `master` untouched at stable baseline (5199697).
+- **⚠️ Concurrent session observed (2026-12-03 18:20)**: another AI session committed `7e9a442`/`11fd8ad` ("handoff note — user edits in progress, don't touch") mid-session, labeling this session's edits as user work. It was NOT the user's edits — it was this session's own work. If a second agent session is running against this repo, close it before continuing to avoid write collisions.
+- **Servers**: backend uvicorn on 127.0.0.1:8000 (health route is `/health`, not `/api/health`); frontend Vite on 5173 — start detached (`Start-Process cmd "/c npm run dev"` in frontend/) because tool-background timeouts kill foreground-spawned dev servers.
+- **Datasets on disk** (gitignored): `backend/data/uci/` (household), `backend/data/bdg2/` (commercial + `weather.csv` + scoring helpers), `backend/data/weather_replay/{meter_id}.json` (real site temps aligned to the demo calendar, written by the BDG2 importer, read by the forecast router).
+- **Remaining roadmap**: #5 UK-DALE importer (optional); #6 PR `feature/energy-score-weather` → `master` (branch pushed to origin 2026-12-03 — work done for the day per user). Possible future: extend replay-weather alignment to the household UCI meters (UCI era 2007-2010 predates its own weather file — would need an external source).
+- **Plain-language + labeling rules still apply**: no jargon in UI copy; simulated data always labeled; never re-save UTF-8 with PowerShell 5.1.

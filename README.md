@@ -34,7 +34,7 @@ Everything runs through the same intelligence cycle:
 - **Isolation Forest anomalies** — ML-flagged abnormal usage alongside rule-based alerts, clearly separated.
 - **Enterprise hierarchy** — Organization → Building → Floor → Zone → Room → Equipment → Meter, with
   interactive drill-down, area-normalized EUI benchmarking and carbon estimates.
-- **Real-time by design** — WebSocket streaming (SSE + polling fallback), 10-second meter ticks,
+- **Real-time by design** — WebSocket streaming (SSE + polling fallback), 30-second meter ticks,
   durable write-ahead logging with crash recovery.
 - **A 3D digital twin** — a public, no-login interactive walkthrough of how devices, data and maths connect.
 

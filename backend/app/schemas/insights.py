@@ -94,5 +94,52 @@ class GhostResponse(BaseSimulatedResponse):
     disclaimer: str | None
 
 
+class EnergyScoreItem(BaseModel):
+    building_id: str
+    building_name: str
+    area_sqm: float
+    total_kwh_30d: float
+    eui: float
+    eui_benchmark: float
+    eui_score: float
+    stability_score: float
+    open_alerts: int
+    load_factor: float
+    load_score: float
+    score: int
+    rating: str
+    biggest_lever: str
+    lever_points_available: float
+
+
+class EnergyScoreResponse(BaseSimulatedResponse):
+    items: List[EnergyScoreItem]
+    org_average: int | None
+    best: dict | None
+    weakest: dict | None
+    checked_at: datetime
+    disclaimer: str | None
+
+
+class ApplianceHealthItem(BaseModel):
+    appliance_name: str
+    category: str
+    meter_id: str
+    days_observed: int
+    avg_daily_kwh: float
+    change_pct_per_week: float
+    health: str
+    est_monthly_delta_kwh: float
+    est_monthly_delta_inr: float
+    hypothesis: str
+
+
+class ApplianceHealthResponse(BaseSimulatedResponse):
+    items: List[ApplianceHealthItem]
+    summary: dict
+    checked_at: datetime
+    disclaimer: str | None
+
+
 class BudgetUpdateRequest(BaseModel):
     monthly_budget_inr: float = Field(gt=0, le=1_000_000, description="Monthly electricity budget in ₹")

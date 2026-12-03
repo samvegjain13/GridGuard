@@ -20,7 +20,6 @@ import api from '../api/client';
 import StatCard from '../components/StatCard';
 import EnterpriseFlowMap from '../components/EnterpriseFlowMap';
 import EnergyPulse from '../components/EnergyPulse';
-import DailyEnergyStory from '../components/DailyEnergyStory';
 import LiveEventStream from '../components/LiveEventStream';
 import PageHeader from '../components/ui/PageHeader';
 import { itemVariants } from '../components/ui/PageTransition';
@@ -157,11 +156,9 @@ export default function EnterpriseDashboard({ readings }: { readings: LiveReadin
         </motion.div>
       </div>
 
-      {/* Story + stream */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '1.4rem' }}>
-        <DailyEnergyStory tier="ENTERPRISE" />
-        <LiveEventStream readings={readings} />
-      </div>
+      {/* Story + stream — the daily story card needs one coherent main meter,
+          which a multi-building portfolio doesn't have; keep the live stream only. */}
+      <LiveEventStream readings={readings} />
     </div>
   );
 }

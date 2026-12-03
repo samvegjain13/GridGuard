@@ -9,8 +9,9 @@ from app.models.alert import Alert
 from app.models.meter import Meter
 from app.models.appliance import Appliance
 from app.models.power_reading import PowerReading
-from app.models.enums import SubscriptionTier, MeterType
+from app.models.enums import SubscriptionTier, MeterType, UserRole
 from app.schemas.alerts import AlertResponse, AlertListResponse, AlertMarkReadResponse
+from app.services.hierarchy_validator import HierarchyValidator
 from app.schemas.insights import (
     BillEstimateResponse,
     OptimizationResponse,
@@ -20,10 +21,16 @@ from app.schemas.insights import (
     BudgetResponse,
     BudgetUpdateRequest,
     GhostResponse,
+    EnergyScoreResponse,
+    ApplianceHealthResponse,
 )
 from app.models.building import Building
 from app.models.budget_setting import BudgetSetting
 from app.services.ghost_detector import GhostConsumptionDetector
+from app.services.energy_score import EnergyScoreService
+from app.services.appliance_health import ApplianceHealthService
+from app.services.org_reports import OrgReportsService
+from app.services.fingerprint import FingerprintService
 from app.auth.dependencies import get_current_user, require_tier
 
 router = APIRouter(tags=["Alerts & Insights"])
@@ -151,6 +158,69 @@ async def get_ghost_consumption(
     """
     result = await GhostConsumptionDetector.scan(db, current_user)
     return GhostResponse(**result)
+
+
+@router.get("/api/insights/energy-score", response_model=EnergyScoreResponse)
+async def get_energy_score(
+    current_user: User = Depends(require_tier(SubscriptionTier.ENTERPRISE)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Composite 0-100 score per building: EUI efficiency (50) + stability (25)
+    + load factor (25). Normalized by floor area so different facilities
+    compare fairly. Includes each building's biggest improvement lever.
+    """
+    return await EnergyScoreService.compute(db, current_user)
+
+
+@router.get("/api/insights/appliance-health", response_model=ApplianceHealthResponse)
+async def get_appliance_health(
+    current_user: User = Depends(require_tier(SubscriptionTier.PRO)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Gradual-drift detection: a 28-day linear trend per appliance meter.
+    'drifting up' sustained over several weeks usually points at maintenance
+    or a setting change — hypotheses are suggestions, not diagnoses.
+    """
+    return await ApplianceHealthService.scan(db, current_user)
+
+
+@router.get("/api/insights/fingerprint")
+async def get_energy_fingerprint(
+    meter_id: uuid.UUID,
+    days_ago: int = Query(1, ge=0, le=27),
+    current_user: User = Depends(require_tier(SubscriptionTier.PRO)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Energy Fingerprint: a 24-hour consumption profile learned from the last
+    28 days of this meter's own data. The requested day is scored against it
+    hour by hour (z-scores) — unusual means unusual for THIS meter.
+    """
+    meter = await db.get(Meter, meter_id)
+    if not meter:
+        raise HTTPException(status_code=404, detail="Meter not found.")
+    user_org = None if current_user.role == UserRole.ADMIN else current_user.org_id
+    await HierarchyValidator.validate_org_boundary(db, user_org, meter.building_id)
+
+    result = await FingerprintService.compute(db, meter_id, days_ago)
+    result["meter_id"] = str(meter_id)
+    result["meter_label"] = meter.label
+    return result
+
+
+@router.get("/api/reports/organization")
+async def get_organization_reports(
+    current_user: User = Depends(require_tier(SubscriptionTier.ENTERPRISE)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Live organizational reports, generated from the last 30 days of metered
+    data: energy & emissions summary, building benchmark standings and a
+    peak-demand / anomaly audit.
+    """
+    return await OrgReportsService.compute(db, current_user)
 
 
 @router.get("/api/insights/optimization", response_model=OptimizationResponse)

@@ -1,44 +1,52 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import DashboardLayout from './components/DashboardLayout';
 import SimulatorToolbar from './components/SimulatorToolbar';
-import Login from './pages/Login';
-
-// Dedicated Basic Household Pages
-import BasicDashboard from './pages/BasicDashboard';
-import BasicUsageHistory from './pages/BasicUsageHistory';
-import BasicRecommendations from './pages/BasicRecommendations';
-import BillEstimate from './pages/BillEstimate';
-import BudgetGuardian from './pages/BudgetGuardian';
-
-// Dedicated Pro Appliance Intelligence Pages
-import ProDashboard from './pages/ProDashboard';
-import ApplianceMeters from './pages/ApplianceMeters';
-import ApplianceHistory from './pages/ApplianceHistory';
-import HourlyUsage from './pages/HourlyUsage';
-import OccupancyFlowPage from './pages/OccupancyFlow';
-import LeakDetectivePage from './pages/LeakDetective';
-import SimulatorCalcPage from './pages/SimulatorCalc';
-import OptimizePage from './pages/OptimizePage';
-
-// Dedicated Enterprise Organization & Multi-Facility Pages
-import EnterpriseDashboard from './pages/EnterpriseDashboard';
-import EnterpriseBuildings from './pages/EnterpriseBuildings';
-import EnterpriseFloorZones from './pages/EnterpriseFloorZones';
-import EnterpriseEquipment from './pages/EnterpriseEquipment';
-import EnterpriseForecast from './pages/EnterpriseForecast';
-import EnterpriseReports from './pages/EnterpriseReports';
-import EnterpriseTeam from './pages/EnterpriseTeam';
-
-// Shared Auxiliary
-import AlertsPage from './pages/AlertsPage';
-import BenchmarksPage from './pages/BenchmarksPage';
-import SubscriptionPage from './pages/SubscriptionPage';
 import LandingPage from './pages/LandingPage';
-import SeeHowPage from './pages/SeeHowPage';
 import { useRealtimeData } from './hooks/useRealtimeData';
+
+const SeeHowPage = lazy(() => import('./pages/SeeHowPage'));
+
+/* Route-level code splitting — each console page loads on demand. */
+const Login = lazy(() => import('./pages/Login'));
+const BasicDashboard = lazy(() => import('./pages/BasicDashboard'));
+const BasicUsageHistory = lazy(() => import('./pages/BasicUsageHistory'));
+const BasicRecommendations = lazy(() => import('./pages/BasicRecommendations'));
+const BillEstimate = lazy(() => import('./pages/BillEstimate'));
+const BudgetGuardian = lazy(() => import('./pages/BudgetGuardian'));
+const ProDashboard = lazy(() => import('./pages/ProDashboard'));
+const ApplianceMeters = lazy(() => import('./pages/ApplianceMeters'));
+const ApplianceHistory = lazy(() => import('./pages/ApplianceHistory'));
+const HourlyUsage = lazy(() => import('./pages/HourlyUsage'));
+const OccupancyFlowPage = lazy(() => import('./pages/OccupancyFlow'));
+const LeakDetectivePage = lazy(() => import('./pages/LeakDetective'));
+const SimulatorCalcPage = lazy(() => import('./pages/SimulatorCalc'));
+const OptimizePage = lazy(() => import('./pages/OptimizePage'));
+const EnterpriseDashboard = lazy(() => import('./pages/EnterpriseDashboard'));
+const EnterpriseBuildings = lazy(() => import('./pages/EnterpriseBuildings'));
+const EnterpriseFloorZones = lazy(() => import('./pages/EnterpriseFloorZones'));
+const EnterpriseEquipment = lazy(() => import('./pages/EnterpriseEquipment'));
+const EnterpriseForecast = lazy(() => import('./pages/EnterpriseForecast'));
+const EnterpriseReports = lazy(() => import('./pages/EnterpriseReports'));
+const EnterpriseTeam = lazy(() => import('./pages/EnterpriseTeam'));
+const EnergyScorePage = lazy(() => import('./pages/EnergyScorePage'));
+const AlertsPage = lazy(() => import('./pages/AlertsPage'));
+const BenchmarksPage = lazy(() => import('./pages/BenchmarksPage'));
+const SubscriptionPage = lazy(() => import('./pages/SubscriptionPage'));
+
+function RouteFallback() {
+  return (
+    <div style={{ minHeight: '60vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.8rem' }}>
+      <span className="live-dot" />
+      <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', letterSpacing: '0.14em' }}>
+        LOADING CONSOLE…
+      </span>
+    </div>
+  );
+}
 
 function DashboardRouter() {
   const { user } = useAuth();
@@ -60,7 +68,7 @@ function DashboardRouter() {
     <DashboardLayout connState={connState}>
       <Routes>
         <Route index element={<MainDash />} />
-        
+
         {/* Tier-Specific Routes */}
         {/* 1. BASIC HOUSEHOLD ROUTES */}
         <Route path="history" element={<BasicUsageHistory />} />
@@ -84,6 +92,7 @@ function DashboardRouter() {
         <Route path="equipment" element={<EnterpriseEquipment />} />
         <Route path="forecast" element={<EnterpriseForecast />} />
         <Route path="benchmarks" element={<BenchmarksPage />} />
+        <Route path="energy-score" element={<EnergyScorePage />} />
         <Route path="reports" element={<EnterpriseReports />} />
         <Route path="team" element={<EnterpriseTeam />} />
 
@@ -102,21 +111,23 @@ export default function App() {
     <ThemeProvider>
       <BrowserRouter>
         <AuthProvider>
-          <Routes>
-            {/* Public landing page — the first impression */}
-            <Route path="/" element={<LandingPage />} />
-            <Route path="/see-how-it-works" element={<SeeHowPage />} />
-            <Route path="/login" element={<Login />} />
-            <Route
-              path="/dashboard/*"
-              element={
-                <ProtectedRoute>
-                  <DashboardRouter />
-                </ProtectedRoute>
-              }
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
+              {/* Public landing page — the first impression */}
+              <Route path="/" element={<LandingPage />} />
+              <Route path="/see-how-it-works" element={<SeeHowPage />} />
+              <Route path="/login" element={<Login />} />
+              <Route
+                path="/dashboard/*"
+                element={
+                  <ProtectedRoute>
+                    <DashboardRouter />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         </AuthProvider>
       </BrowserRouter>
     </ThemeProvider>

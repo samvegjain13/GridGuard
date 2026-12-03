@@ -528,7 +528,7 @@ export default function EnterpriseFlowMap({ readings }: Props) {
                         {selectedEquipment.name}
                       </h3>
                     </div>
-                    <span className="tag" style={{ background: 'var(--brand-primary-subtle)', color: 'var(--brand-primary)' }}>10s stream</span>
+                    <span className="tag" style={{ background: 'var(--brand-primary-subtle)', color: 'var(--brand-primary)' }}>30s stream</span>
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>

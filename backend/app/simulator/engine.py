@@ -11,12 +11,14 @@ from sqlalchemy import select, text
 from app.config import settings
 from app.database import AsyncSessionLocal
 from app.models.meter import Meter
+from app.models.building import Building
 from app.models.appliance import Appliance
 from app.models.occupancy_sensor import OccupancySensor
 from app.models.occupancy_event import OccupancyEvent
 from app.models.enums import MeterType
 from app.simulator.wal import WALManager, AggregatedBatch, upsert_power_reading_batch
 from app.simulator.profiles_loader import load_all_profiles
+from app.simulator.calibration_uci import REAL_MAIN_HOURLY_W
 
 logger = logging.getLogger("gridguard.simulator")
 
@@ -92,6 +94,8 @@ class SimulatorEngine:
 
         # In-memory ring buffer for live 5s chart streaming
         self.ring_buffers: Dict[str, deque] = {}
+        # meter_id (str) -> org_id (str) — lets WS/SSE scope the live feed per organization
+        self.meter_orgs: Dict[str, Optional[str]] = {}
         self.window_cursors: Dict[str, AggregationWindowCursor] = {}
         self.pending_queue: asyncio.Queue[AggregatedBatch] = asyncio.Queue()
 
@@ -187,10 +191,13 @@ class SimulatorEngine:
             "expires_at": datetime.now(timezone.utc) + timedelta(minutes=duration_minutes),
         }
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self, org_id: Optional[str] = None) -> Dict[str, Any]:
         latest_readings = [
             buf[-1] for buf in self.ring_buffers.values() if len(buf) > 0
         ]
+        if org_id is not None:
+            # Data isolation: only expose this organization's meters.
+            latest_readings = [r for r in latest_readings if r.get("org_id") == org_id]
         return {
             "state": self.state,
             "tick_seconds": self.tick_seconds,
@@ -319,6 +326,14 @@ class SimulatorEngine:
                     sensors_res = await db.execute(select(OccupancySensor).where(OccupancySensor.is_active == True))
                     sensors = sensors_res.scalars().all()
 
+                    # Refresh meter -> org map so the live feed can be scoped per organization
+                    buildings_res = await db.execute(select(Building.id, Building.org_id))
+                    building_orgs = {str(bid): str(org) for bid, org in buildings_res.all() if org is not None}
+                    self.meter_orgs = {
+                        str(m.id): building_orgs.get(str(m.building_id))
+                        for m in meters
+                    }
+
                     self.active_meters_count = len(meters)
 
                     # 1. Simulate occupancy sensors (state-change persistence)
@@ -380,7 +395,10 @@ class SimulatorEngine:
                                 for c in meters
                                 if c.parent_meter_id == m.id
                             )
-                            meter_power[m.id] = round(child_sum + float(self.rng.uniform(15.0, 45.0)), 2)
+                            # Unmonitored room base load. Calibrated to the real
+                            # UCI residual (whole home minus sub-circuits averages
+                            # 559 W across the house) instead of an invented 15-45 W.
+                            meter_power[m.id] = round(child_sum + float(self.rng.uniform(100.0, 200.0)), 2)
 
                     # Step C: Floor meters = sum(child room meters)
                     for m in meters:
@@ -401,13 +419,15 @@ class SimulatorEngine:
                                 if c.parent_meter_id == m.id
                             )
                             if child_sum == 0:
-                                # Standalone BASIC tier household meter
-                                hour = now.hour
-                                base = 350.0 if (6 <= hour <= 23) else 180.0
+                                # Standalone BASIC tier household meter.
+                                # Follows the REAL 24-hour household curve learned
+                                # from the UCI dataset (calibration_uci.py) instead
+                                # of an invented flat day/night level.
+                                base = float(REAL_MAIN_HOURLY_W.get(now.hour, 900.0))
                                 override = self.anomaly_overrides.get(str(m.id))
                                 if override and now < override["expires_at"]:
                                     base *= override["multiplier"]
-                                child_sum = base + float(self.rng.normal(0, 40))
+                                child_sum = base + float(self.rng.normal(0, max(40.0, base * 0.3)))
                             meter_power[m.id] = round(max(10.0, child_sum + float(self.rng.uniform(10.0, 30.0))), 2)
 
                     # 3. Push to ring buffer, broadcast live WS/SSE, and route to AggregationWindowCursor
@@ -423,6 +443,7 @@ class SimulatorEngine:
                             "meter_id": mid_str,
                             "label": m.label,
                             "meter_type": m.meter_type.value if hasattr(m.meter_type, "value") else m.meter_type,
+                            "org_id": self.meter_orgs.get(mid_str),
                             "power_w": p_val,
                             "timestamp": now.isoformat(),
                             "is_simulated": True,
@@ -438,7 +459,7 @@ class SimulatorEngine:
                         "event": "live_tick",
                         "timestamp": now.isoformat(),
                         "is_simulated": True,
-                        "data_disclaimer": "Simulated live 10-second telemetry",
+                        "data_disclaimer": "Simulated live 30-second telemetry",
                         "readings": tick_payloads,
                     }))
 

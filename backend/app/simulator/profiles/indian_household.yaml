@@ -1,3 +1,7 @@
+# Appliance profiles for the household simulator.
+# Hours/magnitudes reviewed against REAL measurements from the UCI household
+# dataset (see importers/calibrate.py and app/simulator/calibration_uci.py).
+# Fridge duty calibrated to the real always-on circuit (~30% duty, ~260 W draw).
 appliances:
   split_ac_1_5ton:
     display_name: "Split AC 1.5 Ton (5-Star Inverter)"
@@ -38,7 +42,7 @@ appliances:
     max_continuous_minutes: null
     patterns:
       - hours: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
-        multiplier: 0.65
+        multiplier: 0.45
         noise_std: 25
 
   ceiling_fan:

@@ -95,7 +95,7 @@ export default function Login() {
               <span style={{ color: 'var(--brand-primary)' }}>accounted for.</span>
             </h1>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.9375rem', lineHeight: 1.6, marginTop: '1.1rem', maxWidth: 440 }}>
-              GridGuard watches your meters at 10-second resolution — surfacing waste,
+              GridGuard watches your meters at 30-second resolution — surfacing waste,
               forecasting bills and cutting energy spend before it lands on the invoice.
             </p>
           </motion.div>
@@ -146,7 +146,7 @@ export default function Login() {
 
         <div style={{ display: 'flex', gap: '2rem', flexWrap: 'wrap' }}>
           {[
-            ['10 s', 'meter tick rate'],
+            ['30 s', 'meter tick rate'],
             ['3 tiers', 'household → portfolio'],
             ['ML', 'anomaly + forecast engine'],
           ].map(([v, l], i) => (

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Clock, Zap } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import { Clock, Zap, Fingerprint } from 'lucide-react';
+import { ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import api from '../api/client';
 import PageHeader from '../components/ui/PageHeader';
 import { itemVariants } from '../components/ui/PageTransition';
@@ -18,10 +18,23 @@ const DAY_OPTIONS = [
   { value: 6, label: '6 days ago' },
 ];
 
+interface FingerprintResponse {
+  ready: boolean;
+  reason: string | null;
+  profile: { hour: number; avg_kwh: number; std_kwh: number }[];
+  deviations: { hour: number; z: number | null; actual: number | null; expected: number | null }[];
+  day_total_kwh: number;
+  expected_total_kwh: number;
+  delta_pct: number | null;
+  flagged_hours: number;
+  days_observed: number;
+}
+
 export default function HourlyUsage() {
   const chartTokens = useChartTokens();
   const [daysAgo, setDaysAgo] = useState(0);
   const [hourly, setHourly] = useState<{ hour: number; energy_kwh: number; avg_power_w: number }[]>([]);
+  const [fingerprint, setFingerprint] = useState<FingerprintResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -40,11 +53,26 @@ export default function HourlyUsage() {
       }
       api.get(`/analytics/consumption/hourly?meter_id=${meterId}&days_ago=${daysAgo}`)
         .then((r) => setHourly(r.data.items || []))
-        .catch(() => setHourly([]))
+        .catch(() => setHourly([]));
+      api.get(`/insights/fingerprint?meter_id=${meterId}&days_ago=${daysAgo}`)
+        .then((r) => setFingerprint(r.data))
+        .catch(() => setFingerprint(null))
         .finally(() => setLoading(false));
     };
     load();
   }, [daysAgo]);
+
+  // Merge fingerprint data into the hourly rows
+  const chartData = hourly.map((h) => {
+    const dev = fingerprint?.deviations?.find((d) => d.hour === h.hour);
+    const fp = fingerprint?.profile?.find((p) => p.hour === h.hour);
+    return {
+      ...h,
+      fingerprint_avg: fp?.avg_kwh ?? null,
+      z: dev?.z ?? null,
+      unusual: dev?.z !== null && dev?.z !== undefined && Math.abs(dev.z) > 2,
+    };
+  });
 
   const total = hourly.reduce((s, h) => s + (h.energy_kwh || 0), 0);
   const peak = hourly.reduce<(typeof hourly)[0] | null>((best, h) => (!best || h.energy_kwh > best.energy_kwh ? h : best), null);
@@ -112,6 +140,19 @@ export default function HourlyUsage() {
           <AnimatedNumber value={peakW} suffix=" W" className="mono-data" style={{ fontSize: '1.4rem', fontWeight: 600, color: 'var(--accent-amber)', display: 'block', marginTop: 4 }} />
           <span style={{ fontSize: '0.6875rem', color: 'var(--text-tertiary)' }}>average power in that hour</span>
         </div>
+        {fingerprint?.ready && fingerprint.delta_pct !== null && (
+          <div className="panel-interactive" style={{ padding: '1rem 1.1rem', borderLeft: `3px solid ${fingerprint.delta_pct > 10 ? 'var(--accent-rose)' : fingerprint.delta_pct < -10 ? 'var(--accent-emerald)' : 'var(--text-tertiary)'}` }}>
+            <span className="micro-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <Fingerprint size={11} color="var(--brand-primary)" /> Vs your fingerprint
+            </span>
+            <div className="mono-data" style={{ fontSize: '1.4rem', fontWeight: 600, color: fingerprint.delta_pct > 10 ? 'var(--accent-rose)' : fingerprint.delta_pct < -10 ? 'var(--accent-emerald)' : 'var(--text-primary)', marginTop: 4 }}>
+              {fingerprint.delta_pct > 0 ? '+' : ''}{fingerprint.delta_pct}%
+            </div>
+            <span style={{ fontSize: '0.6875rem', color: 'var(--text-tertiary)' }}>
+              {fingerprint.flagged_hours > 0 ? `${fingerprint.flagged_hours} unusual hour${fingerprint.flagged_hours > 1 ? 's' : ''}` : 'all hours normal'}
+            </span>
+          </div>
+        )}
       </motion.div>
 
       {/* Chart */}
@@ -130,7 +171,7 @@ export default function HourlyUsage() {
 
         <div style={{ height: 300, width: '100%' }}>
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={hourly}>
+            <ComposedChart data={chartData}>
               <CartesianGrid strokeDasharray="2 5" stroke={chartTokens.grid} vertical={false} />
               <XAxis
                 dataKey="hour"
@@ -141,14 +182,45 @@ export default function HourlyUsage() {
               />
               <YAxis tick={{ fill: chartTokens.textMuted, fontSize: 10, fontFamily: 'IBM Plex Mono' }} unit=" kWh" axisLine={false} tickLine={false} />
               <Tooltip content={<CustomTooltip />} cursor={{ fill: chartTokens.primary, fillOpacity: 0.06 }} />
-              <Bar dataKey="energy_kwh" radius={[2, 2, 0, 0]} name="Usage">
-                {hourly.map((h, i) => (
-                  <Cell key={i} fill={peak && h.hour === peak.hour ? 'var(--brand-primary)' : chartTokens.secondary} />
+              {/* Fingerprint band (avg ± std) */}
+              {fingerprint?.ready && (
+                <Line
+                  type="monotone"
+                  dataKey="fingerprint_avg"
+                  name="Your normal"
+                  stroke={chartTokens.primary}
+                  strokeWidth={1.6}
+                  strokeDasharray="5 4"
+                  dot={false}
+                  legendType="none"
+                />
+              )}
+              <Bar dataKey="energy_kwh" name="Usage" radius={[2, 2, 0, 0]}>
+                {chartData.map((h, i) => (
+                  <Cell
+                    key={i}
+                    fill={h.unusual ? chartTokens.danger : peak && h.hour === peak.hour ? chartTokens.primary : chartTokens.secondary}
+                  />
                 ))}
               </Bar>
-            </BarChart>
+            </ComposedChart>
           </ResponsiveContainer>
         </div>
+
+        {/* Fingerprint legend */}
+        {fingerprint?.ready && (
+          <div style={{ display: 'flex', gap: '1.2rem', marginTop: '0.7rem', flexWrap: 'wrap' }}>
+            <span className="mono-data" style={{ fontSize: '0.5625rem', color: 'var(--text-tertiary)', letterSpacing: '0.08em', display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ width: 12, height: 2, background: chartTokens.primary, borderRadius: 1, display: 'inline-block' }} /> YOUR NORMAL (28-DAY)
+            </span>
+            <span className="mono-data" style={{ fontSize: '0.5625rem', color: chartTokens.danger, letterSpacing: '0.08em', display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ width: 8, height: 8, borderRadius: 2, background: chartTokens.danger, display: 'inline-block' }} /> UNUSUAL HOUR (|z| &gt; 2)
+            </span>
+            <span className="mono-data" style={{ fontSize: '0.5625rem', color: 'var(--text-tertiary)', letterSpacing: '0.08em' }}>
+              LEARNED FROM {fingerprint.days_observed} DAYS
+            </span>
+          </div>
+        )}
 
         {loading && (
           <div style={{ textAlign: 'center', padding: '0.5rem', color: 'var(--text-tertiary)', fontSize: '0.75rem' }}>Loading…</div>

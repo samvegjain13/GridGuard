@@ -46,24 +46,22 @@ export default function EnterpriseForecast() {
     }
   }, [meterId]);
 
-  const fallbackPoints = [
-    { date: 'Day +1', predicted_kwh: 820, lower_ci: 760, upper_ci: 880 },
-    { date: 'Day +2', predicted_kwh: 840, lower_ci: 775, upper_ci: 905 },
-    { date: 'Day +3', predicted_kwh: 865, lower_ci: 790, upper_ci: 940 },
-    { date: 'Day +4', predicted_kwh: 810, lower_ci: 730, upper_ci: 890 },
-    { date: 'Day +5', predicted_kwh: 790, lower_ci: 710, upper_ci: 870 },
-    { date: 'Day +6', predicted_kwh: 520, lower_ci: 460, upper_ci: 580 },
-    { date: 'Day +7', predicted_kwh: 540, lower_ci: 470, upper_ci: 610 },
-  ];
-
-  const points = forecast?.points || fallbackPoints;
+  const points = forecast?.points || [];
+  const metrics = forecast?.model_info?.eval_metrics || {};
+  const mape = typeof metrics.mape_percent === 'number' ? metrics.mape_percent : null;
+  const peakPoint = points.length > 0
+    ? points.reduce((best: any, p: any) => ((p.predicted_kwh ?? 0) > (best.predicted_kwh ?? 0) ? p : best), points[0])
+    : null;
+  const peakDayLabel = peakPoint
+    ? `Day +${points.indexOf(peakPoint) + 1} of the horizon`
+    : 'Computing…';
 
   return (
     <div>
       <PageHeader
         eyebrow="Enterprise · ML forecast"
-        title="SARIMAX Predictive Load Forecasting & Demand Modeling"
-        description="Enterprise Edition — 7-day machine learning predictive horizon with 95% Confidence Interval (CI) envelopes."
+        title="Predictive Load Forecasting & Demand Modeling"
+        description="Enterprise Edition — 7-day machine learning predictive horizon with 95% Confidence Interval (CI) envelopes. The backtest picks the best model for your meter."
         accentIcon={<TrendingUp size={14} />}
         actions={
           <>
@@ -77,40 +75,78 @@ export default function EnterpriseForecast() {
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Model Architecture</span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--accent-violet)', marginTop: 6 }}>
-            SARIMAX <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>(1,1,1)x(1,1,1)24</span>
+            {forecast?.model_info?.model_name === 'seasonal_profile_ensemble' ? (
+              <>Seasonal Profile</>
+            ) : forecast?.model_info?.model_name === 'gbm_quantile_recursive' ? (
+              <>Gradient Boosting</>
+            ) : (
+              <>SARIMAX <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+                {forecast?.model_info?.eval_metrics?.selected_order
+                  ? `(${forecast.model_info.eval_metrics.selected_order.join(',')})x(1,0,1,7)`
+                  : '(1,1,1)x(1,0,1,7)'}
+              </span></>
+            )}
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
-            Daily & weekly patterns
+            {forecast?.model_info?.model_name === 'seasonal_profile_ensemble'
+              ? 'Same-weekday seasonal median — won the backtest'
+              : forecast?.model_info?.model_name === 'gbm_quantile_recursive'
+              ? 'Quantile GBM on lags, calendar & weather — won the backtest'
+              : 'Order picked by holdout accuracy · weekly seasonality'}
           </span>
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Predictive Accuracy (MAPE)</span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--brand-primary)', marginTop: 6 }}>
-            4.2% <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>Mean Error</span>
+            {mape !== null && mape < 100 ? `${mape.toFixed(1)}%` : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+              {forecast?.model_info?.eval_metrics?.backtest_folds
+                ? `${forecast.model_info.eval_metrics.backtest_folds}-fold backtest`
+                : 'holdout'}
+            </span>
           </div>
-          <span style={{ fontSize: '0.71875rem', color: 'var(--brand-primary)', fontWeight: 600, marginTop: 4, display: 'block' }}>
-            High Enterprise Confidence
-          </span>
+          {(() => {
+            const em = forecast?.model_info?.eval_metrics || {};
+            const rel = em.reliability;
+            if (!rel || rel === 'unknown') {
+              return <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>Backtest evaluation pending</span>;
+            }
+            const tone = rel === 'stable' ? 'var(--accent-emerald)' : rel === 'moderate' ? 'var(--accent-amber)' : 'var(--accent-rose)';
+            const cov = em.ci_coverage_pct != null ? ` · band covers ${em.ci_coverage_pct}% in backtest` : '';
+            return (
+              <span style={{ fontSize: '0.71875rem', marginTop: 4, display: 'block' }}>
+                <span style={{ color: tone, fontWeight: 600, textTransform: 'capitalize' }}>{rel}</span>
+                <span style={{ color: 'var(--text-secondary)' }}> — worst week {em.worst_fold_mape_percent}% off{cov}</span>
+              </span>
+            );
+          })()}
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
-          <span className="metric-label">Predicted peak</span>
+          <span className="metric-label">Predicted peak day</span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--accent-amber)', marginTop: 6 }}>
-            138.4 <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>kW</span>
+            {peakPoint ? Math.round(peakPoint.predicted_kwh).toLocaleString() : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>kWh</span>
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
-            Day +3 Midday Cooling Ramp
+            {peakDayLabel}
           </span>
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Exogenous Inputs</span>
           <div style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 6 }}>
-            Weather & Shift Schedule
+            {forecast?.model_info?.weather?.enabled
+              ? forecast?.model_info?.model_name === 'gbm_quantile_recursive'
+                ? 'Weather + lags'
+                : 'Live Weather'
+              : forecast?.model_info?.model_name === 'gbm_quantile_recursive'
+              ? 'Lags + calendar'
+              : 'History only'}
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--signal)', marginTop: 4, display: 'block' }}>
-            Simulated ambient temperature
+            {forecast?.model_info?.weather?.enabled
+              ? forecast?.model_info?.weather?.selected || `Daily mean temperature via ${forecast?.model_info?.weather?.source || 'open-meteo'}`
+              : forecast?.model_info?.weather?.selected || 'Temperature-free model'}
           </span>
         </div>
       </motion.div>
@@ -133,6 +169,11 @@ export default function EnterpriseForecast() {
         </div>
 
         <div style={{ height: 320, width: '100%' }}>
+          {points.length === 0 ? (
+            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-tertiary)', fontSize: '0.78125rem' }}>
+              Training the model on your metered history — this can take a few seconds…
+            </div>
+          ) : (
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={points}>
               <defs>
@@ -150,6 +191,7 @@ export default function EnterpriseForecast() {
               <Area type="monotone" dataKey="lower_ci" stroke="none" fill={chartTokens.secondary} fillOpacity={0.12} name="Lower 95% CI" />
             </AreaChart>
           </ResponsiveContainer>
+          )}
         </div>
       </motion.div>
     </div>

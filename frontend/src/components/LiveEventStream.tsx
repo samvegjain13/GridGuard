@@ -26,40 +26,28 @@ export default function LiveEventStream({ readings }: Props) {
     if (!readings || readings.length === 0) return;
 
     const mainReading = readings.find((r) => r.meter_type === 'main') || readings[0];
+    const friendlyLabel = mainReading.label || 'Main meter';
     const newEvent: EventItem = {
       id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
       type: 'tick',
-      message: `Main meter read ${Math.round(mainReading.power_w).toLocaleString()} W`,
-      detail: `${readings.length} appliance meters updated in the last 10 seconds`,
+      message: `${friendlyLabel} read ${Math.round(mainReading.power_w).toLocaleString()} W`,
+      detail: `${readings.length} of your meters updated in the last 30 seconds`,
     };
 
     setEvents((prev) => [newEvent, ...prev.slice(0, 19)]);
   }, [readings]);
 
-  // Initial event log
+  // Initial event log — neutral boot lines only. Real events arrive from the live feed.
   useEffect(() => {
+    const t0 = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     setEvents([
       {
         id: 'init-1',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        timestamp: t0,
         type: 'tick',
         message: 'Connected — live updates started',
-        detail: 'Data storage checked and working',
-      },
-      {
-        id: 'init-2',
-        timestamp: new Date(Date.now() - 30000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-        type: 'anomaly',
-        message: 'Server-room AC is switching on and off too fast',
-        detail: 'Now 3,450 W — normally about 1,200 W',
-      },
-      {
-        id: 'init-3',
-        timestamp: new Date(Date.now() - 60000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-        type: 'occupancy',
-        message: 'Presence sensor: the boardroom is empty',
-        detail: 'No one inside — but the AC is still running',
+        detail: 'Meter readings arrive every 30 seconds',
       },
     ]);
   }, []);
