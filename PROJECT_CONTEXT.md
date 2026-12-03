@@ -61,7 +61,7 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 | **ENT — Floors & Zones analytics** | ✅ |
 | **ENT — Equipment Load** | ✅ |
 | **ENT — Interactive drill-down** (breadcrumb + back + live telemetry at each level) | ✅ |
-| **ENT — Demand Forecasting (SARIMAX)** | ✅ **weather-aware**: open-meteo geocoding + daily mean temperature as SARIMAX exogenous regressor (history for training, forecast temps for the horizon); graceful temperature-free fallback; fitted artifacts persisted via joblib to `data/ml_models/` with `ml_model_meta` tracking (`GET /api/forecast/consumption` → forecast_type "· weather-aware") |
+| **ENT — Demand Forecasting (SARIMAX)** | ✅ **reliable + honest**: rolling-origin backtest (3 folds × 7-day horizons at earlier origins) replaces the single holdout; SARIMAX order picked by holdout MAE from a small candidate grid; temperature regressor must *earn* its place (kept only when it improves the selection fold — real replayed site weather for BDG2 meters, open-meteo for others; forecast temps from site climatology); ConvergenceWarning noise suppressed (maxiter=200). Metrics: Tower A 16.4%, Tower B 14.9%, Data Center 4.0% MAPE (`GET /api/forecast/consumption`) |
 | **ENT — Energy Benchmarking (EUI)** | ✅ |
 | **ENT — Facility Anomalies** | ✅ (shared with Leak Detective page) |
 | **ENT — Reports** | ✅ **live** (`org_reports.py`: Energy & Emissions summary, Building Benchmark with energy-score ratings, Peak Demand & Anomaly audit — all from 30-day metered aggregates; CSV export per report; `GET /api/reports/organization`) |
@@ -149,7 +149,7 @@ BDG2 has no "Data Center" primary usage — a 24/7 laboratory building is the cl
 - The synthetic sub-meters (2 floor + 2 room + 2 appliance per building) become a fixed-proportion **illustrative split** of the real main's hourly energy (40% per appliance + 5% room base + 5% floor common — sums exactly to the main; conservation verified: 72,810 kWh main = 36,405 + 36,405 floors over 7d).
 - Appliance `rated_power_w` calibrated per building (e.g. VRV HVAC → 501 kW, Server Rack → 487 kW) so the LIVE bottom-up simulator continues at the real building's magnitude — verified live: Data Center 856.6 kW vs 856.2 kW real average.
 
-**Known caveat** (updated 2026-12-03): the SARIMAX forecast trains on real daily consumption; its metrics are a real 7-day holdout of metered history (Tower A 12.3%, Tower B 2.4%, Data Center 5.4% MAPE). The temperature regressor is kept only when it improves the holdout (kept for the Data Center, rejected for the two offices). A full rolling-origin backtest across multiple origins remains future work.
+**Known caveat** (updated 2026-12-03): forecast metrics come from a rolling-origin backtest over the meter's own history (3 folds × 7-day horizons at earlier origins) — Tower A 16.4%, Tower B 14.9%, Data Center 4.0% MAPE. The temperature regressor is selected by holdout accuracy: BDG2 meters get their REAL replayed site weather (`backend/data/weather_replay/{meter_id}.json`, written by the importer), open-meteo serves live meters; future temps for replayed sites use same-site climatology. The IsolationForest anomaly detector now uses temporal features (cyclical hour + day-of-week + deviation-from-hour-norm) so flags mean "unusual for that time slot".
 
 ## 8. Verification log (this session — 2026-12-03)
 
@@ -167,16 +167,16 @@ BDG2 has no "Data Center" primary usage — a 24/7 laboratory building is the cl
 
 1. ~~BDG2 commercial import for Enterprise org~~ **DONE (2026-12-03)**: real hourly data in all 3 mains + calibrated live seam + illustrative labeled subs (§7.2).
 2. ~~Decide the parked `reading_daily` + rollup files (§6)~~ **DONE (2026-12-03)**: deleted (user decision, nothing referenced them).
-3. ~~Walk-forward forecast evaluation~~ **LARGELY DONE (2026-12-03)**: metrics were mislabeled as "synthetic test set" but the holdout is the meter's REAL history; fixed the label, dropped the trailing partial day (it poisoned MAPE → 6,982%), and made the temperature regressor earn its place via holdout selection (fit with/without, keep the lower-MAE — rejected for Tower A/B, kept for Data Center). Remaining: a full rolling-origin (walk-forward) backtest across multiple origins for an even more robust estimate; also worth wiring BDG2 `weather.csv` (real site weather) as a regressor option for the replayed sites.
-4. SARIMAX ConvergenceWarning: suppress or tune optimizer (maxiter) for cleaner logs.
+3. ~~Walk-forward forecast evaluation~~ **DONE (2026-12-03)**: rolling-origin backtest (3 folds × 7-day horizons at earlier origins, cached per series) now drives the reported metrics; SARIMAX order selected by holdout MAE from a candidate grid; temperature regressor earned via selection (real replayed site weather for BDG2 meters via `data/weather_replay/*.json` sidecars, open-meteo otherwise; forecast temps from site climatology); partial-day guard prevents today's incomplete total from poisoning training.
+4. ~~SARIMAX ConvergenceWarning~~ **DONE (2026-12-03)**: all fits run with `maxiter=200` inside a warnings-suppression guard — clean logs.
 5. UK-DALE importer (second real household, appliance-level) — optional, strengthens appliance-tier realism.
 6. When user says today's work is done: open PR `feature/energy-score-weather` → `master` and merge.
 
 ## 10. Session state (for the next session)
 
-- **Branch**: `feature/energy-score-weather`. This session's commits: `f9410ab` (live-feed data isolation + honest dashboards) and the BDG2 import commit (importer + docs). `master` untouched at stable baseline (5199697).
+- **Branch**: `feature/energy-score-weather`. This session's commits: `f9410ab` (live-feed data isolation + honest dashboards), `8025300` (BDG2 import), `a1aa948` (honest holdout metrics), + the ML-reliability commit (rolling-origin backtest, order selection, replay weather, temporal anomaly detector). `master` untouched at stable baseline (5199697).
 - **⚠️ Concurrent session observed (2026-12-03 18:20)**: another AI session committed `7e9a442`/`11fd8ad` ("handoff note — user edits in progress, don't touch") mid-session, labeling this session's edits as user work. It was NOT the user's edits — it was this session's own work. If a second agent session is running against this repo, close it before continuing to avoid write collisions.
 - **Servers**: backend uvicorn on 127.0.0.1:8000 (health route is `/health`, not `/api/health`); frontend Vite on 5173 — start detached (`Start-Process cmd "/c npm run dev"` in frontend/) because tool-background timeouts kill foreground-spawned dev servers.
-- **Datasets on disk** (gitignored): `backend/data/uci/` (household, ~150 MB) and `backend/data/bdg2/` (commercial: electricity_cleaned.csv 169 MB, metadata.csv, weather.csv, scoring helpers `_pick_buildings.py` + `_candidates.csv`). Both re-download automatically if deleted.
-- **Next up (roadmap #3)**: walk-forward forecast evaluation + weather-regressor decision for replayed meters; also worth wiring BDG2 `weather.csv` into the forecast as a real-regressor option.
+- **Datasets on disk** (gitignored): `backend/data/uci/` (household), `backend/data/bdg2/` (commercial + `weather.csv` + scoring helpers), `backend/data/weather_replay/{meter_id}.json` (real site temps aligned to the demo calendar, written by the BDG2 importer, read by the forecast router).
+- **Remaining roadmap**: #5 UK-DALE importer (optional); #6 PR `feature/energy-score-weather` → `master` when the user says today's work is done. Possible future: extend replay-weather alignment to the household UCI meters (UCI era 2007-2010 predates its own weather file — would need an external source).
 - **Plain-language + labeling rules still apply**: no jargon in UI copy; simulated data always labeled; never re-save UTF-8 with PowerShell 5.1.

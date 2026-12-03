@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import urllib.request
 import zipfile
 from datetime import datetime, timedelta
@@ -152,6 +153,54 @@ def _mtype(m) -> str:
     """meter_type as a plain string (SQLite may return str, not the enum)."""
     v = m.meter_type
     return v.value if hasattr(v, "value") else str(v)
+
+
+WEATHER_REPLAY_DIR = Path(__file__).resolve().parents[1] / "data" / "weather_replay"
+
+
+def _site_daily_temps(site_id: str) -> pd.Series | None:
+    """Daily mean air temperature (°C) for a BDG2 site, indexed by date."""
+    if not WEATHER_CSV.exists():
+        return None
+    w = pd.read_csv(
+        WEATHER_CSV,
+        usecols=["timestamp", "site_id", "airTemperature"],
+        parse_dates=["timestamp"],
+    )
+    w = w[w["site_id"] == site_id].dropna(subset=["airTemperature"])
+    if w.empty:
+        return None
+    return w.set_index("timestamp")["airTemperature"].resample("D").mean()
+
+
+def _write_weather_replay(meter_id, site_id: str, offset_days: int, series_index: pd.DatetimeIndex) -> dict | None:
+    """
+    Save the site's REAL daily temperatures shifted onto the demo calendar
+    (same whole-day offset as the meter data). The forecast router offers
+    this to the forecaster as an honest exogenous regressor: real weather
+    that actually co-occurred with the real consumption.
+    """
+    temps = _site_daily_temps(site_id)
+    if temps is None or temps.empty:
+        return None
+    temps.index = temps.index + pd.Timedelta(days=offset_days)
+    # Keep the days that overlap the imported meter window (+ a buffer).
+    lo = series_index.min() - pd.Timedelta(days=7)
+    hi = series_index.max() + pd.Timedelta(days=7)
+    temps = temps[(temps.index >= lo) & (temps.index <= hi)]
+    if temps.empty:
+        return None
+    daily = {ts.strftime("%Y-%m-%d"): round(float(v), 2) for ts, v in temps.items() if pd.notna(v)}
+    WEATHER_REPLAY_DIR.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "source": f"BDG2 replay — real {site_id} site weather, shifted with the data",
+        "forecast_source": "site climatology (same calendar days, previous year of the replayed record)",
+        "unit": "degC",
+        "daily": daily,
+    }
+    path = WEATHER_REPLAY_DIR / f"{meter_id}.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return payload
 
 
 async def resolve_targets(db) -> list[dict]:
@@ -374,6 +423,29 @@ class BDG2Importer(BaseDatasetImporter):
 
                 await db.commit()
                 total_inserted += inserted
+
+                # 6. Save the site's REAL weather shifted onto the demo
+                #    calendar (same whole-day offset) so the forecast can use
+                #    honestly co-occurring weather as a regressor.
+                try:
+                    b_id = self.building_map.get(b_name)
+                    meta_df = load_metadata()
+                    match = meta_df[meta_df["building_id"] == b_id]
+                    if not match.empty:
+                        site_id = str(match["site_id"].iloc[0])
+                        payload = _write_weather_replay(
+                            t["main"].id, site_id, offset.days, s.index + offset
+                        )
+                        if payload:
+                            print(
+                                f"    weather replay saved: {len(payload['daily'])} days "
+                                f"of real site temperatures (site {site_id})"
+                            )
+                    else:
+                        print(f"    ! no metadata row for BDG2:{b_id} — weather replay skipped")
+                except Exception as exc:
+                    print(f"    ! weather replay failed: {exc}")
+
                 print(
                     f"  {b_name} (BDG2:{self.building_map.get(b_name, '?')}): "
                     f"deleted {deleted:,} rows, inserted {inserted:,} "

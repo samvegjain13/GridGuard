@@ -75,22 +75,30 @@ export default function EnterpriseForecast() {
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Model Architecture</span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--accent-violet)', marginTop: 6 }}>
-            SARIMAX <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>(1,1,1)x(1,1,1)24</span>
+            SARIMAX <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+              {forecast?.model_info?.eval_metrics?.selected_order
+                ? `(${forecast.model_info.eval_metrics.selected_order.join(',')})x(1,0,1,7)`
+                : '(1,1,1)x(1,0,1,7)'}
+            </span>
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
-            Daily & weekly patterns
+            Order picked by holdout accuracy · weekly seasonality
           </span>
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Predictive Accuracy (MAPE)</span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--brand-primary)', marginTop: 6 }}>
-            {mape !== null && mape < 100 ? `${mape.toFixed(1)}%` : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>holdout</span>
+            {mape !== null && mape < 100 ? `${mape.toFixed(1)}%` : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+              {forecast?.model_info?.eval_metrics?.backtest_folds
+                ? `${forecast.model_info.eval_metrics.backtest_folds}-fold backtest`
+                : 'holdout'}
+            </span>
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
             {mape !== null && mape < 100
-              ? 'Self-test against held-out days'
-              : 'Walk-forward backtest evaluation pending'}
+              ? 'Rolling-origin backtest over the meter\'s own history'
+              : 'Backtest evaluation pending'}
           </span>
         </div>
 

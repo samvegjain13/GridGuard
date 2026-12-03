@@ -1,6 +1,6 @@
 import uuid
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from collections import defaultdict
 from pathlib import Path
 
@@ -19,7 +19,11 @@ from app.models.enums import UserRole, SubscriptionTier, MLModelType, MLModelSta
 from app.schemas.forecast import ForecastResponse
 from app.auth.dependencies import require_tier
 from app.services.hierarchy_validator import HierarchyValidator
-from app.services.weather import building_weather_context
+from app.services.weather import (
+    building_weather_context,
+    load_replay_weather,
+    replay_weather_context,
+)
 from app.ml.forecaster import ConsumptionForecaster
 from app.ml.anomaly import AnomalyDetector
 
@@ -105,20 +109,38 @@ async def get_consumption_forecast(
 
     daily_totals = [{"date": d, "energy_kwh": round(v, 3)} for d, v in sorted(by_day.items())]
 
-    # Weather-aware forecasting: resolve the building's city, pull real daily
-    # temperatures (open-meteo, free tier) as an exogenous regressor. Any
-    # failure degrades gracefully to a temperature-free model.
+    # ---- Weather context ----
+    # 1) Replay weather (imported datasets): the site's REAL daily
+    #    temperatures, shifted onto the demo calendar together with the meter
+    #    data — the honest, co-occurring regressor. Future temps come from
+    #    same-site climatology (same calendar days, previous year).
+    # 2) Otherwise open-meteo (real forecast-site weather) for live meters.
     weather_ctx = None
-    building = await db.get(Building, meter.building_id) if meter.building_id else None
-    if building:
-        try:
-            weather_ctx = await building_weather_context(
-                building.address,
-                training_days=len(daily_totals),
-                forecast_days=days,
-            )
-        except Exception as exc:
-            logger.warning("Weather context failed: %s", exc)
+    dates = [d["date"] for d in daily_totals]
+    replay = load_replay_weather(meter_id)
+    if replay and dates:
+        today_key = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        # The forecaster drops today (partial) before modelling, so its first
+        # forecast day is TODAY when today has (partial) data, otherwise the
+        # day after the last recorded day.
+        if today_key in dates:
+            horizon_start = date.fromisoformat(today_key)
+        else:
+            horizon_start = date.fromisoformat(dates[-1]) + timedelta(days=1)
+        weather_ctx = replay_weather_context(
+            replay, dates, horizon_start, days
+        )
+    if weather_ctx is None:
+        building = await db.get(Building, meter.building_id) if meter.building_id else None
+        if building:
+            try:
+                weather_ctx = await building_weather_context(
+                    building.address,
+                    training_days=len(daily_totals),
+                    forecast_days=days,
+                )
+            except Exception as exc:
+                logger.warning("Weather context failed: %s", exc)
 
     temp_history = weather_ctx["history"] if weather_ctx else None
     temp_future = weather_ctx["future"] if weather_ctx else None
@@ -135,8 +157,9 @@ async def get_consumption_forecast(
         forecaster_weather = model_info.get("weather") or {}
         model_info["weather"] = {
             "enabled": result["forecast_type"].endswith("weather-aware"),
-            "city": weather_ctx["city"],
-            "source": weather_ctx["source"],
+            "city": weather_ctx.get("city"),
+            "source": weather_ctx.get("source"),
+            "forecast_source": weather_ctx.get("forecast_source"),
             "regressor": "daily mean temperature",
             # Why the temperature regressor was kept or rejected (holdout selection)
             "selected": forecaster_weather.get("selected"),
