@@ -31,7 +31,7 @@ export default function LiveEventStream({ readings }: Props) {
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
       type: 'tick',
       message: `Main meter read ${Math.round(mainReading.power_w).toLocaleString()} W`,
-      detail: `${readings.length} appliance meters updated in the last 10 seconds`,
+      detail: `${readings.length} appliance meters updated in the last 30 seconds`,
     };
 
     setEvents((prev) => [newEvent, ...prev.slice(0, 19)]);

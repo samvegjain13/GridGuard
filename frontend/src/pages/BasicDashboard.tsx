@@ -92,7 +92,7 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
             unit="W"
             icon={<Zap size={15} />}
             tone="amber"
-            subtext="10-second meter tick"
+            subtext="30-second meter tick"
           />
           <StatCard
             label="Today's usage"

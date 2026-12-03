@@ -332,7 +332,7 @@ export default function DashboardLayout({ children, connState }: { children: Rea
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem' }}>
             <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', letterSpacing: '0.1em' }}>
-              UPDATES EVERY 10S
+              UPDATES EVERY 30S
             </span>
             <ThemeToggle />
             <button

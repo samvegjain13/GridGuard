@@ -438,7 +438,7 @@ class SimulatorEngine:
                         "event": "live_tick",
                         "timestamp": now.isoformat(),
                         "is_simulated": True,
-                        "data_disclaimer": "Simulated live 10-second telemetry",
+                        "data_disclaimer": "Simulated live 30-second telemetry",
                         "readings": tick_payloads,
                     }))
 

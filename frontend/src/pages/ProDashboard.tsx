@@ -278,10 +278,10 @@ export default function ProDashboard({ readings }: { readings: LiveReading[] }) 
       <motion.div variants={itemVariants} className="panel" style={{ padding: '1.4rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.15rem', flexWrap: 'wrap', gap: '0.6rem' }}>
           <div>
-            <div className="micro-label" style={{ marginBottom: 4 }}>10-second cycles</div>
+            <div className="micro-label" style={{ marginBottom: 4 }}>30-second cycles</div>
             <h3 className="display-title" style={{ fontSize: '1rem', margin: 0 }}>Live appliance readings</h3>
             <span style={{ fontSize: '0.71875rem', color: 'var(--text-tertiary)' }}>
-              Every appliance meter, updated every 10 seconds
+              Every appliance meter, updated every 30 seconds
             </span>
           </div>
           <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--accent-emerald)', letterSpacing: '0.1em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>

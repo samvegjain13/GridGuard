@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     # Simulator
     SIMULATOR_AUTO_START: bool = True
-    SIMULATOR_TICK_SECONDS: int = 10
+    SIMULATOR_TICK_SECONDS: int = 30
     SIMULATOR_PERSIST_SECONDS: int = 60
     SIMULATOR_BUFFER_SIZE: int = 300
     SIMULATOR_SEED: int = 42

@@ -21,11 +21,13 @@ from app.schemas.insights import (
     BudgetUpdateRequest,
     GhostResponse,
     EnergyScoreResponse,
+    ApplianceHealthResponse,
 )
 from app.models.building import Building
 from app.models.budget_setting import BudgetSetting
 from app.services.ghost_detector import GhostConsumptionDetector
 from app.services.energy_score import EnergyScoreService
+from app.services.appliance_health import ApplianceHealthService
 from app.auth.dependencies import get_current_user, require_tier
 
 router = APIRouter(tags=["Alerts & Insights"])
@@ -166,6 +168,19 @@ async def get_energy_score(
     compare fairly. Includes each building's biggest improvement lever.
     """
     return await EnergyScoreService.compute(db, current_user)
+
+
+@router.get("/api/insights/appliance-health", response_model=ApplianceHealthResponse)
+async def get_appliance_health(
+    current_user: User = Depends(require_tier(SubscriptionTier.PRO)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Gradual-drift detection: a 28-day linear trend per appliance meter.
+    'drifting up' sustained over several weeks usually points at maintenance
+    or a setting change — hypotheses are suggestions, not diagnoses.
+    """
+    return await ApplianceHealthService.scan(db, current_user)
 
 
 @router.get("/api/insights/optimization", response_model=OptimizationResponse)

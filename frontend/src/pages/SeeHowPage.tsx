@@ -107,11 +107,11 @@ function stageStory(tier: Tier, stage: number): { title: string; body: string } 
       },
       {
         title: 'One small device watches everything',
-        body: 'The GridGuard unit clips onto the main supply — free installation, done by our team. It samples the total power 10 times a minute and needs no batteries or wiring changes.',
+        body: 'The GridGuard unit clips onto the main supply — free installation, done by our team. It samples the total power every 30 seconds and needs no batteries or wiring changes.',
       },
       {
         title: 'Readings travel to the server',
-        body: 'Every 10 seconds the unit sends a timestamped batch over Wi-Fi. The server stores each batch safely, rejects duplicates, and keeps buffering if Wi-Fi drops — nothing is lost.',
+        body: 'Every 30 seconds the unit sends a timestamped batch over Wi-Fi. The server stores each batch safely, rejects duplicates, and keeps buffering if Wi-Fi drops — nothing is lost.',
       },
       {
         title: 'The maths that fills your console',
@@ -135,7 +135,7 @@ function stageStory(tier: Tier, stage: number): { title: string; body: string } 
       },
       {
         title: 'The main unit streams everything to the cloud',
-        body: 'One aggregated batch leaves for the server every 10 seconds. Now every watt has a name: GridGuard splits the bill by appliance, flags ghost power in empty rooms — see the red pulse on the bedroom AC — and catches slow leaks early.',
+        body: 'One aggregated batch leaves for the server every 30 seconds. Now every watt has a name: GridGuard splits the bill by appliance, flags ghost power in empty rooms — see the red pulse on the bedroom AC — and catches slow leaks early.',
       },
     ][stage];
   }
@@ -166,7 +166,7 @@ function stageLogs(tier: Tier, stage: number): string[] {
       [`${t(1)}  GG-01 paired · main supply`],
       [`${t(2)}  GG-01 sample · 2,431 W`],
       [`${t(3)}  batch stored · 60 s window · 1 dup rejected`, `${t(3)}  today: 12.4 kWh`],
-      [`${t(4)}  kWh = 2.43 kW × (10 s ÷ 3600)`, `${t(4)}  est. bill ₹1,014 · slab ₹6.5/u · no spike`],
+      [`${t(4)}  kWh = 2.43 kW × (30 s ÷ 3600)`, `${t(4)}  est. bill ₹1,014 · slab ₹6.5/u · no spike`],
     ][stage];
   }
   if (tier === 'PRO') {

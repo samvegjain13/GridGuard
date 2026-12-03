@@ -33,7 +33,7 @@ export default function EnergyPulse({
             </div>
           </div>
           <span className="tag" style={{ background: 'var(--brand-primary-subtle)', color: 'var(--brand-primary)' }}>
-            live · updates every 10s
+            live · updates every 30s
           </span>
         </div>
 

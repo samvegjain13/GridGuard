@@ -103,7 +103,7 @@ export default function ApplianceMeters({ readings }: Props) {
               Appliance meter list
             </h2>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
-              Non-invasive current transformer readings updating on 10-second simulator cycle
+              Non-invasive current transformer readings updating on the 30-second simulator cycle
             </span>
           </div>
           <span className="mono-data" style={{ fontSize: '0.625rem', color: chartTokens.primary, fontWeight: 600, letterSpacing: '0.1em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -168,7 +168,7 @@ export default function ApplianceMeters({ readings }: Props) {
                 <div style={{ marginTop: '0.875rem', paddingTop: '0.65rem', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.71875rem' }}>
                   <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', letterSpacing: '0.08em' }}>30-DAY ENERGY: {app.kwh_30d} kWh</span>
                   <span className="mono-data" style={{ fontSize: '0.625rem', color: chartTokens.secondary, fontWeight: 600, letterSpacing: '0.1em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <span className="live-dot" style={{ width: 5, height: 5 }} /> 10s STREAM
+                    <span className="live-dot" style={{ width: 5, height: 5 }} /> 30s STREAM
                   </span>
                 </div>
               </div>

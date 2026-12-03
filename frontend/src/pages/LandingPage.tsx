@@ -55,7 +55,7 @@ const CYCLE = [
     icon: <Activity size={20} />,
     step: '01 · Detect',
     title: 'Spot unusual usage',
-    text: 'Live meters watch your power every 10 seconds and flag anything that doesn’t look normal.',
+    text: 'Live meters watch your power every 30 seconds and flag anything that doesn’t look normal.',
   },
   {
     icon: <SearchAlert size={20} />,
@@ -128,7 +128,7 @@ const PLANS = [
     id: 'ENTERPRISE',
     icon: <Building2 size={17} />,
     name: 'Enterprise',
-    price: 'Custom',
+    price: 'Flexible',
     per: 'pricing',
     setup: 'Priced by your buildings, floors, rooms and devices.',
     features: ['Everything in Pro, per building', 'Floors, zones & equipment', 'Forecasting & benchmarking', 'Team access & reports'],
@@ -249,7 +249,7 @@ export default function LandingPage() {
             </div>
             <div style={{ display: 'flex', gap: '1.8rem', marginTop: '2.2rem', flexWrap: 'wrap' }}>
               {[
-                ['10 s', 'live update speed'],
+                ['30 s', 'live update speed'],
                 ['DETECT → OPTIMIZE', 'the full picture'],
                 ['From ₹50/mo', 'no hidden fees'],
               ].map(([v, l]) => (
