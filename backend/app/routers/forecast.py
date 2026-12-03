@@ -132,11 +132,14 @@ async def get_consumption_forecast(
 
     model_info = result["model_info"]
     if weather_ctx:
+        forecaster_weather = model_info.get("weather") or {}
         model_info["weather"] = {
-            "enabled": weather_ctx is not None and result["forecast_type"].endswith("weather-aware"),
+            "enabled": result["forecast_type"].endswith("weather-aware"),
             "city": weather_ctx["city"],
             "source": weather_ctx["source"],
             "regressor": "daily mean temperature",
+            # Why the temperature regressor was kept or rejected (holdout selection)
+            "selected": forecaster_weather.get("selected"),
         }
 
     # Persist the fitted model + metadata when the ML path succeeded

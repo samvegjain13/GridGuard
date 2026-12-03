@@ -101,7 +101,7 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 - Bundle main chunk 523 KB (was 1.5 MB) — route-level code splitting done; SeeHowPage (Three.js) loads on demand as its own 987 KB chunk.
 - Enterprise seed fallback (client-side in EnterpriseFlowMap) duplicates backend hierarchy — acceptable for demo, note it.
 - `/v1/models` 404 spam in logs is from the OpenCode proxy health-check — ignore.
-- ~~Enterprise org runs on gappy synthetic history~~ **FIXED (2026-12-03)**: all three Enterprise mains now run on real BDG2 commercial data (§7.2). Remaining caveat: forecast metrics are synthetic-holdout artifacts and the weather regressor misaligns with replayed data → walk-forward backtest (roadmap #3) is the honest fix.
+- ~~Enterprise org runs on gappy synthetic history~~ **FIXED (2026-12-03)**: all three Enterprise mains now run on real BDG2 commercial data (§7.2). ~~Forecast metrics are synthetic-holdout artifacts~~ **FIXED (2026-12-03)**: see §9 #3 — metrics are now a real 7-day holdout of metered history (Tower A 12.3%, Tower B 2.4%, Data Center 5.4% MAPE). Full rolling-origin backtest remains future work.
 - ~~PARKED files~~ **RESOLVED (2026-12-03)**: the parked `reading_daily.py` + `reading_rollup.py` idea (materialized one-row-per-meter-per-day ML table) was deleted with user approval — nothing referenced it. If ML queries ever get slow on the real history, the idea can be rebuilt from scratch.
 
 ## 7. Data provenance — real dataset pipeline
@@ -149,7 +149,7 @@ BDG2 has no "Data Center" primary usage — a 24/7 laboratory building is the cl
 - The synthetic sub-meters (2 floor + 2 room + 2 appliance per building) become a fixed-proportion **illustrative split** of the real main's hourly energy (40% per appliance + 5% room base + 5% floor common — sums exactly to the main; conservation verified: 72,810 kWh main = 36,405 + 36,405 floors over 7d).
 - Appliance `rated_power_w` calibrated per building (e.g. VRV HVAC → 501 kW, Server Rack → 487 kW) so the LIVE bottom-up simulator continues at the real building's magnitude — verified live: Data Center 856.6 kW vs 856.2 kW real average.
 
-**Known caveat**: the SARIMAX forecast now trains on real daily consumption, but (a) its reported metrics still come from the synthetic holdout (meaningless 6,982% — disclaimer shown, walk-forward backtest = roadmap #3), and (b) the open-meteo Gurugram temperature regressor cannot correlate with replayed 2017 US-climate data, so forecast points underpredict recent actuals. Both belong to roadmap #3.
+**Known caveat** (updated 2026-12-03): the SARIMAX forecast trains on real daily consumption; its metrics are a real 7-day holdout of metered history (Tower A 12.3%, Tower B 2.4%, Data Center 5.4% MAPE). The temperature regressor is kept only when it improves the holdout (kept for the Data Center, rejected for the two offices). A full rolling-origin backtest across multiple origins remains future work.
 
 ## 8. Verification log (this session — 2026-12-03)
 
@@ -167,7 +167,7 @@ BDG2 has no "Data Center" primary usage — a 24/7 laboratory building is the cl
 
 1. ~~BDG2 commercial import for Enterprise org~~ **DONE (2026-12-03)**: real hourly data in all 3 mains + calibrated live seam + illustrative labeled subs (§7.2).
 2. ~~Decide the parked `reading_daily` + rollup files (§6)~~ **DONE (2026-12-03)**: deleted (user decision, nothing referenced them).
-3. Walk-forward forecast evaluation (rolling-origin backtest) — now urgent AND meaningful: replace the synthetic-holdout metrics (they show a meaningless 6,982% on the new real enterprise data) and reconsider the Gurugram temperature regressor for replayed foreign-climate data (it drags predictions ~50% low on enterprise mains).
+3. ~~Walk-forward forecast evaluation~~ **LARGELY DONE (2026-12-03)**: metrics were mislabeled as "synthetic test set" but the holdout is the meter's REAL history; fixed the label, dropped the trailing partial day (it poisoned MAPE → 6,982%), and made the temperature regressor earn its place via holdout selection (fit with/without, keep the lower-MAE — rejected for Tower A/B, kept for Data Center). Remaining: a full rolling-origin (walk-forward) backtest across multiple origins for an even more robust estimate; also worth wiring BDG2 `weather.csv` (real site weather) as a regressor option for the replayed sites.
 4. SARIMAX ConvergenceWarning: suppress or tune optimizer (maxiter) for cleaner logs.
 5. UK-DALE importer (second real household, appliance-level) — optional, strengthens appliance-tier realism.
 6. When user says today's work is done: open PR `feature/energy-score-weather` → `master` and merge.

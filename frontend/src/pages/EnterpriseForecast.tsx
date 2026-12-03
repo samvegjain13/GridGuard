@@ -112,7 +112,7 @@ export default function EnterpriseForecast() {
           <span style={{ fontSize: '0.71875rem', color: 'var(--signal)', marginTop: 4, display: 'block' }}>
             {forecast?.model_info?.weather?.enabled
               ? `Daily mean temperature via ${forecast?.model_info?.weather?.source || 'open-meteo'}`
-              : 'Temperature-free SARIMAX fallback'}
+              : forecast?.model_info?.weather?.selected || 'Temperature-free model'}
           </span>
         </div>
       </motion.div>
