@@ -17,6 +17,7 @@ from app.models.occupancy_event import OccupancyEvent
 from app.models.enums import MeterType
 from app.simulator.wal import WALManager, AggregatedBatch, upsert_power_reading_batch
 from app.simulator.profiles_loader import load_all_profiles
+from app.simulator.calibration_uci import REAL_MAIN_HOURLY_W
 
 logger = logging.getLogger("gridguard.simulator")
 
@@ -380,7 +381,10 @@ class SimulatorEngine:
                                 for c in meters
                                 if c.parent_meter_id == m.id
                             )
-                            meter_power[m.id] = round(child_sum + float(self.rng.uniform(15.0, 45.0)), 2)
+                            # Unmonitored room base load. Calibrated to the real
+                            # UCI residual (whole home minus sub-circuits averages
+                            # 559 W across the house) instead of an invented 15-45 W.
+                            meter_power[m.id] = round(child_sum + float(self.rng.uniform(100.0, 200.0)), 2)
 
                     # Step C: Floor meters = sum(child room meters)
                     for m in meters:
@@ -401,13 +405,15 @@ class SimulatorEngine:
                                 if c.parent_meter_id == m.id
                             )
                             if child_sum == 0:
-                                # Standalone BASIC tier household meter
-                                hour = now.hour
-                                base = 350.0 if (6 <= hour <= 23) else 180.0
+                                # Standalone BASIC tier household meter.
+                                # Follows the REAL 24-hour household curve learned
+                                # from the UCI dataset (calibration_uci.py) instead
+                                # of an invented flat day/night level.
+                                base = float(REAL_MAIN_HOURLY_W.get(now.hour, 900.0))
                                 override = self.anomaly_overrides.get(str(m.id))
                                 if override and now < override["expires_at"]:
                                     base *= override["multiplier"]
-                                child_sum = base + float(self.rng.normal(0, 40))
+                                child_sum = base + float(self.rng.normal(0, max(40.0, base * 0.3)))
                             meter_power[m.id] = round(max(10.0, child_sum + float(self.rng.uniform(10.0, 30.0))), 2)
 
                     # 3. Push to ring buffer, broadcast live WS/SSE, and route to AggregationWindowCursor

@@ -1,7 +1,7 @@
 # GridGuard — Project Context
 
 > Living document. Update after every meaningful change (Part 14, Phase 6 of the product spec).
-> Last updated: after frontend redesign + plain-language pass + ML fixes.
+> Last updated: after **real-dataset import (UCI) + simulator calibration** — household meters now run on real measurements; see §7 Data Provenance.
 
 ---
 
@@ -22,7 +22,9 @@ GridGuard is a modular energy intelligence platform with three genuinely differe
 
 ```
 Simulator (engine.py, profiles YAML, WAL + recovery)
-   ↓ 10s ticks
+   ↓ 30s ticks, calibrated to REAL UCI household measurements
+Real dataset importer (importers/uci.py + calibrate.py)  →  power_readings
+   ↓ 90 days of real minute-level readings shifted to end "now"
 FastAPI backend (routers → services → SQLAlchemy async)
    ↓ SQLite now / PostgreSQL-ready (asyncpg in deps)
 Analytics + ML (anomaly.py: IsolationForest, forecaster.py: SARIMAX w/ fallbacks)
@@ -32,7 +34,8 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 
 - Auth: JWT access (15 min) + refresh cookies, tier + role guards on every router (`require_tier`, `HierarchyValidator.validate_org_boundary`).
 - Data isolation: org-scoped queries; hierarchy org→building→floor→room→appliance→meter with parent-child meter integrity.
-- Simulator: deterministic profiles (indian_household, commercial_office), 10s ticks, 60s WAL persistence with crash recovery, `SIMULATED` labeling everywhere.
+- Simulator: deterministic profiles (indian_household, commercial_office), 30s ticks, 60s WAL persistence with crash recovery, `SIMULATED` labeling everywhere.
+- Data layer: household meters (Basic + Pro MAIN) hold **real UCI dataset readings** (90 days, minute resolution); the simulator continues live from where the real history ends. Enterprise org remains simulator-generated (see §7 for why and §9 for the BDG2 plan).
 
 ## 3. Tier feature matrix (current status)
 
@@ -64,7 +67,8 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 | **ENT — Reports** | ✅ **live** (`org_reports.py`: Energy & Emissions summary, Building Benchmark with energy-score ratings, Peak Demand & Anomaly audit — all from 30-day metered aggregates; CSV export per report; `GET /api/reports/organization`) |
 | **ENT — Team & Access** | ✅ |
 | **ENT — Organization Energy Score (area/occupancy-normalized)** | ✅ (added: composite 0-100 per building = EUI efficiency (50) + stability from open alerts (25) + load factor (25); ranked cards with component bars, best/weakest + biggest-lever callouts; `GET /api/insights/energy-score`; `/dashboard/energy-score`) |
-| **Energy Fingerprint (self-baseline learning)** | ✅ (added: 28-day 24-hour fingerprint per meter — avg + std per hour; scored day vs fingerprint with z-scores, flagged unusual hours (|z|>2), delta% over elapsed hours; `GET /api/insights/fingerprint?meter_id=&days_ago=` (PRO); Hourly Usage page shows the fingerprint line over bars, unusual hours in red, "vs your fingerprint" delta tile) |
+| **Energy Fingerprint (self-baseline learning)** | ✅ (added: 28-day 24-hour fingerprint per meter — avg + std per hour; scored day vs fingerprint with z-scores, flagged unusual hours (|z|>2), delta% over elapsed hours; `GET /api/insights/fingerprint?meter_id=&days_ago=` (PRO); Hourly Usage page shows the fingerprint line over bars, unusual hours in red, "vs your fingerprint" delta tile. **Now learns from REAL data**: Pro main meter fingerprint is built from the imported UCI history (29+ days observed) |
+| **Real dataset importers (UCI / UK-DALE / BDG2)** | ✅ **UCI live** (`importers/uci.py`: downloads + parses the UCI Individual Household Electric Power Consumption dataset — 2.07M real 1-minute readings from a real home — and writes the last 90 days into the Basic + Pro MAIN meters, shifted to end at import time so the live simulator continues seamlessly; CLI `python -m importers.uci [--days 90] [--list-meters]`; idempotent per run; `is_simulated=True` preserved on every row). Simulator calibrated against the dataset (`importers/calibrate.py` → `app/simulator/calibration_uci.py`). UK-DALE + BDG2 remain stubs |
 | **Appliance Health Intelligence (gradual drift)** | ✅ (added: 28-day linear trend per appliance meter; health labels healthy / watch / drifting up / drifting down / improving with % per week, monthly impact estimate and per-category hypotheses; `GET /api/insights/appliance-health` (PRO); integrated into Appliance History — health dots in the picker + health block per appliance) |
 | **Budget Guardian (budget vs predicted bill + risk)** | ✅ (added this session; `budget_settings` table, GET/PUT `/api/insights/budget`) |
 | **Ghost Consumption as first-class alerts** | ✅ (added this session: live rule engine `ghost_detector.py` — sensor heartbeat freshness, 15-min minimum vacancy, always-on exclusions, 40 W threshold; `GET /api/insights/ghost`; ghost card on Pro Overview + Occupancy page; alerts in feed with plain "Ghost power" labels; deterministic demo: `POST /api/simulator/ghost-demo` (admin) + engine `force_state` sensor override) |
@@ -92,20 +96,62 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 
 - `Meter` SQLAlchemy relationships emit overlap SAWarnings (appliance/floor/room/building) — harmless but should get `overlaps=` or `viewonly=True`.
 - Bundle main chunk 523 KB (was 1.5 MB) — route-level code splitting done; SeeHowPage (Three.js) loads on demand as its own 987 KB chunk.
-- Enterprise Reports content is largely static — generate from real aggregates.
 - Enterprise seed fallback (client-side in EnterpriseFlowMap) duplicates backend hierarchy — acceptable for demo, note it.
 - `/v1/models` 404 spam in logs is from the OpenCode proxy health-check — ignore.
+- **Enterprise org runs on gappy synthetic history** (~2.5k rows per meter, seeded sparsely) → its SARIMAX forecast quality is poor (honest `mape ~440%` + some 0-kWh prediction days; disclaimers in place). Fix = BDG2 commercial import (roadmap #1) or denser enterprise seed.
+- **PARKED, uncommitted files in working tree** (from a data-layer idea paused mid-build when the dataset direction was chosen — do NOT commit without user approval; decide: keep as ML-speed groundwork or delete):
+  - `backend/app/models/reading_daily.py` (+ export in `app/models/__init__.py`)
+  - `backend/app/services/reading_rollup.py`
+  - Idea: materialized one-row-per-meter-per-day table as the ML training dataset table. If kept, backfill from the real imported history and point forecaster/analytics at it.
 
-## 7. Verification log (this session)
+## 7. Data provenance — real dataset pipeline (added this session)
 
-- `tsc -b` clean; `vite build` ✅ (multiple times)
-- Browser end-to-end: all 3 demo personas logged in; drill-down exercised; charts render live data; 0 console errors; light+dark verified
+**Source**: [UCI Individual Household Electric Power Consumption](https://archive.ics.uci.edu/dataset/235) — one real home, 1-minute resolution, Dec 2006 – Nov 2010, 2,049,280 valid rows. Downloaded to `backend/data/uci/` (gitignored; auto-downloads if missing).
+
+**Why dataset, not API**: no free public API streams household readings at 30s resolution without owned hardware/accounts. The dataset teaches both ML training history AND simulator calibration; the live 30s feed stays the (now-calibrated) simulator. Architecture: real history → live calibrated simulator continues from it.
+
+**What was imported** (`python -m importers.uci --days 90`):
+- Basic "Whole-House Smart Meter" (Sharma 2BHK) ← real whole-home power, 124,363 minute-level rows
+- Pro "Villa Main Meter" (Verma 3BHK) ← same, 124,363 rows
+- Timestamps shifted +5850d 15:34 so the series ends at import time (2026-12-03 12:36 UTC) — live simulator readings continue seamlessly from real history
+- Real gaps in the source data remain (honest); every row keeps `is_simulated = True` (DB check constraint + honesty rule: this is a replay of real measurements in a demo org)
+
+**Real statistics learned** (`python -m importers.calibrate` → generates `app/simulator/calibration_uci.py`):
+- 24-hour real curve: night min **444 W** (4am) → morning peak **1,502 W** (7am) → evening peak **1,899 W** (8pm); ~25 kWh/day average
+- Sub-circuits: kitchen 816 W avg when on (8.3% duty), laundry 261 W (29.9%), water-heater+AC 663 W (58.4%)
+- Unmonitored residual (everything not sub-metered): avg **559 W** (p25 228 / p75 622)
+
+**Simulator calibration applied from real data** (engine.py + indian_household.yaml):
+- Standalone BASIC main meter follows `REAL_MAIN_HOURLY_W` (the real 24h curve) with proportional noise — was invented 350 W day / 180 W night
+- Room unmonitored base load: 100–200 W (was 15–45 W) — calibrated to the real residual
+- Refrigerator multiplier 0.65 → 0.45 (~96 W avg, matches real always-on circuit duty)
+- Enterprise org intentionally NOT imported: scaling residential data ×30 for offices would break the live-seam realism; real commercial data = BDG2 (roadmap)
+
+**Verified after import**: Pro daily last-30d avg **27.4 kWh** (min 7.3 / max 43.0 — real-house magnitudes); fingerprint on yesterday: 23.77 kWh actual vs 28.78 expected (−17.4%, 0 flagged hours); forecast endpoint 200 (enterprise).
+
+## 8. Verification log (this session)
+
+- `tsc -b` clean; `vite build` ✅
+- Browser end-to-end: all 3 demo personas logged in; drill-down exercised; charts render live data; light+dark verified
 - API check: `/api/forecast/consumption` returns SARIMAX result with metrics ✅
+- **Dataset import verified**: `--list-meters` resolves both targets; import inserted 248,726 real rows (2 × 124,363) after deleting ~2.5k synthetic rows per meter; WAL "database is locked" retries absorbed the concurrent import cleanly
+- **Post-import API verification**: Pro daily 30d = 31 days, avg 27.4 kWh (real-house scale); hourly yesterday real shape; fingerprint `ready` with 29 days observed; forecast 200 (ENTERPRISE tier gate confirmed — PRO gets 403 by design)
 - Demo logins: `basic@demo.gridguard` / `pro@demo.gridguard` / `enterprise@demo.gridguard`, password `GridGuard-Demo-2026!`
+- **NOT yet verified in browser**: Hourly Usage page visual with real data (interrupted); Basic org dashboard after import. Do this next session.
 
-## 8. Roadmap (remaining, in proposed order)
+## 9. Roadmap (remaining, in proposed order)
 
-1. Real dataset importers (UCI/UK-DALE/BDG2) — interface stubs already in `backend/importers/`.
-2. **Energy Fingerprint**: per-customer learned baselines replacing generic thresholds.
-3. Walk-forward forecast evaluation (rolling-origin backtest) replacing the single-holdout synthetic check.
+1. **BDG2 commercial import for Enterprise org** (`importers/stubs.py` has `BDG2Importer`) — real commercial-building meter data (Building Data Genome 2: 1,636 real buildings, hourly). Fixes the gappy-enterprise-forecast issue honestly instead of scaling residential data.
+2. Decide the parked `reading_daily` + rollup files (§6): commit as ML groundwork (backfill from real history, point forecaster at it) or delete.
+3. Walk-forward forecast evaluation (rolling-origin backtest) — now meaningful on real data; replace the synthetic-holdout metrics for household meters.
 4. SARIMAX ConvergenceWarning: suppress or tune optimizer (maxiter) for cleaner logs.
+5. UK-DALE importer (second real household, appliance-level) — optional, strengthens appliance-tier realism.
+6. When user says today's work is done: open PR `feature/energy-score-weather` → `master` and merge.
+
+## 10. Session state (for the next session)
+
+- **Branch**: `feature/energy-score-weather` — commits today: Energy Score, Appliance Health + 30s, weather-aware ML + persistence, live Reports, docs, **Energy Fingerprint (e6ef830)**, then the dataset-import commit (this session). `master` untouched at stable baseline (5199697).
+- **Servers**: backend uvicorn running in background on 127.0.0.1:8000 (PID 25580 at time of writing; restart with `cd backend; python -m uvicorn app.main:app --port 8000`); frontend `npm run dev` on 5173 (restart if Vite serves stale code — known D:-drive watcher issue).
+- **Uncommitted at handoff**: `backend/importers/uci.py`, `backend/importers/calibrate.py`, `backend/app/simulator/calibration_uci.py`, `backend/app/simulator/engine.py` (calibrated base loads), `backend/app/simulator/profiles/indian_household.yaml` (fridge + provenance), this file — commit together as the dataset-import change. The §6 "parked" files (`reading_daily.py`, `reading_rollup.py`, `models/__init__.py` export) stay OUT of that commit until decided.
+- **Dataset files on disk** (gitignored): `backend/data/uci/household_power_consumption.{zip,txt}` (~150 MB) — auto-downloads if deleted.
+- **Plain-language + labeling rules still apply**: no jargon in UI copy; simulated data always labeled; never re-save UTF-8 with PowerShell 5.1.
