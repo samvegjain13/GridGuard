@@ -46,17 +46,15 @@ export default function EnterpriseForecast() {
     }
   }, [meterId]);
 
-  const fallbackPoints = [
-    { date: 'Day +1', predicted_kwh: 820, lower_ci: 760, upper_ci: 880 },
-    { date: 'Day +2', predicted_kwh: 840, lower_ci: 775, upper_ci: 905 },
-    { date: 'Day +3', predicted_kwh: 865, lower_ci: 790, upper_ci: 940 },
-    { date: 'Day +4', predicted_kwh: 810, lower_ci: 730, upper_ci: 890 },
-    { date: 'Day +5', predicted_kwh: 790, lower_ci: 710, upper_ci: 870 },
-    { date: 'Day +6', predicted_kwh: 520, lower_ci: 460, upper_ci: 580 },
-    { date: 'Day +7', predicted_kwh: 540, lower_ci: 470, upper_ci: 610 },
-  ];
-
-  const points = forecast?.points || fallbackPoints;
+  const points = forecast?.points || [];
+  const metrics = forecast?.model_info?.eval_metrics || {};
+  const mape = typeof metrics.mape_percent === 'number' ? metrics.mape_percent : null;
+  const peakPoint = points.length > 0
+    ? points.reduce((best: any, p: any) => ((p.predicted_kwh ?? 0) > (best.predicted_kwh ?? 0) ? p : best), points[0])
+    : null;
+  const peakDayLabel = peakPoint
+    ? `Day +${points.indexOf(peakPoint) + 1} of the horizon`
+    : 'Computing…';
 
   return (
     <div>
@@ -87,30 +85,34 @@ export default function EnterpriseForecast() {
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Predictive Accuracy (MAPE)</span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--brand-primary)', marginTop: 6 }}>
-            4.2% <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>Mean Error</span>
+            {mape !== null && mape < 100 ? `${mape.toFixed(1)}%` : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>holdout</span>
           </div>
-          <span style={{ fontSize: '0.71875rem', color: 'var(--brand-primary)', fontWeight: 600, marginTop: 4, display: 'block' }}>
-            High Enterprise Confidence
+          <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
+            {mape !== null && mape < 100
+              ? 'Self-test against held-out days'
+              : 'Walk-forward backtest evaluation pending'}
           </span>
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
-          <span className="metric-label">Predicted peak</span>
+          <span className="metric-label">Predicted peak day</span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--accent-amber)', marginTop: 6 }}>
-            138.4 <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>kW</span>
+            {peakPoint ? Math.round(peakPoint.predicted_kwh).toLocaleString() : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>kWh</span>
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
-            Day +3 Midday Cooling Ramp
+            {peakDayLabel}
           </span>
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Exogenous Inputs</span>
           <div style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 6 }}>
-            Live Weather
+            {forecast?.model_info?.weather?.enabled ? 'Live Weather' : 'History only'}
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--signal)', marginTop: 4, display: 'block' }}>
-            Real ambient temperature via open-meteo
+            {forecast?.model_info?.weather?.enabled
+              ? `Daily mean temperature via ${forecast?.model_info?.weather?.source || 'open-meteo'}`
+              : 'Temperature-free SARIMAX fallback'}
           </span>
         </div>
       </motion.div>
@@ -133,6 +135,11 @@ export default function EnterpriseForecast() {
         </div>
 
         <div style={{ height: 320, width: '100%' }}>
+          {points.length === 0 ? (
+            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-tertiary)', fontSize: '0.78125rem' }}>
+              Training the model on your metered history — this can take a few seconds…
+            </div>
+          ) : (
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={points}>
               <defs>
@@ -150,6 +157,7 @@ export default function EnterpriseForecast() {
               <Area type="monotone" dataKey="lower_ci" stroke="none" fill={chartTokens.secondary} fillOpacity={0.12} name="Lower 95% CI" />
             </AreaChart>
           </ResponsiveContainer>
+          )}
         </div>
       </motion.div>
     </div>

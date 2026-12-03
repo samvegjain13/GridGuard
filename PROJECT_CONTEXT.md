@@ -1,7 +1,7 @@
 # GridGuard — Project Context
 
 > Living document. Update after every meaningful change (Part 14, Phase 6 of the product spec).
-> Last updated: after **live-feed data isolation fix + honest dashboard rewire + interrupted browser verification** (see §8).
+> Last updated: after **BDG2 commercial import (Enterprise org now on real data) + live-feed data isolation + honest dashboard rewire** — see §7.2 and §8.
 
 ---
 
@@ -68,7 +68,7 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 | **ENT — Team & Access** | ✅ |
 | **ENT — Organization Energy Score (area/occupancy-normalized)** | ✅ (added: composite 0-100 per building = EUI efficiency (50) + stability from open alerts (25) + load factor (25); ranked cards with component bars, best/weakest + biggest-lever callouts; `GET /api/insights/energy-score`; `/dashboard/energy-score`) |
 | **Energy Fingerprint (self-baseline learning)** | ✅ (added: 28-day 24-hour fingerprint per meter — avg + std per hour; scored day vs fingerprint with z-scores, flagged unusual hours (|z|>2), delta% over elapsed hours; `GET /api/insights/fingerprint?meter_id=&days_ago=` (PRO); Hourly Usage page shows the fingerprint line over bars, unusual hours in red, "vs your fingerprint" delta tile. **Now learns from REAL data**: Pro main meter fingerprint is built from the imported UCI history (29+ days observed) |
-| **Real dataset importers (UCI / UK-DALE / BDG2)** | ✅ **UCI live** (`importers/uci.py`: downloads + parses the UCI Individual Household Electric Power Consumption dataset — 2.07M real 1-minute readings from a real home — and writes the last 90 days into the Basic + Pro MAIN meters, shifted to end at import time so the live simulator continues seamlessly; CLI `python -m importers.uci [--days 90] [--list-meters]`; idempotent per run; `is_simulated=True` preserved on every row). Simulator calibrated against the dataset (`importers/calibrate.py` → `app/simulator/calibration_uci.py`). UK-DALE + BDG2 remain stubs |
+| **Real dataset importers (UCI / UK-DALE / BDG2)** | ✅ **UCI + BDG2 live** (`importers/uci.py`: real household minute-level data into Basic + Pro MAIN meters; `importers/bdg2.py`: real commercial hourly data into the 3 Enterprise mains — see §7. UK-DALE remains a stub) |
 | **Appliance Health Intelligence (gradual drift)** | ✅ (added: 28-day linear trend per appliance meter; health labels healthy / watch / drifting up / drifting down / improving with % per week, monthly impact estimate and per-category hypotheses; `GET /api/insights/appliance-health` (PRO); integrated into Appliance History — health dots in the picker + health block per appliance) |
 | **Budget Guardian (budget vs predicted bill + risk)** | ✅ (added this session; `budget_settings` table, GET/PUT `/api/insights/budget`) |
 | **Ghost Consumption as first-class alerts** | ✅ (added this session: live rule engine `ghost_detector.py` — sensor heartbeat freshness, 15-min minimum vacancy, always-on exclusions, 40 W threshold; `GET /api/insights/ghost`; ghost card on Pro Overview + Occupancy page; alerts in feed with plain "Ghost power" labels; deterministic demo: `POST /api/simulator/ghost-demo` (admin) + engine `force_state` sensor override) |
@@ -101,10 +101,12 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 - Bundle main chunk 523 KB (was 1.5 MB) — route-level code splitting done; SeeHowPage (Three.js) loads on demand as its own 987 KB chunk.
 - Enterprise seed fallback (client-side in EnterpriseFlowMap) duplicates backend hierarchy — acceptable for demo, note it.
 - `/v1/models` 404 spam in logs is from the OpenCode proxy health-check — ignore.
-- **Enterprise org runs on gappy synthetic history** (~2.5k rows per meter, seeded sparsely) → its SARIMAX forecast quality is poor (honest `mape ~440%` + some 0-kWh prediction days; disclaimers in place). Fix = BDG2 commercial import (roadmap #1) or denser enterprise seed.
+- ~~Enterprise org runs on gappy synthetic history~~ **FIXED (2026-12-03)**: all three Enterprise mains now run on real BDG2 commercial data (§7.2). Remaining caveat: forecast metrics are synthetic-holdout artifacts and the weather regressor misaligns with replayed data → walk-forward backtest (roadmap #3) is the honest fix.
 - ~~PARKED files~~ **RESOLVED (2026-12-03)**: the parked `reading_daily.py` + `reading_rollup.py` idea (materialized one-row-per-meter-per-day ML table) was deleted with user approval — nothing referenced it. If ML queries ever get slow on the real history, the idea can be rebuilt from scratch.
 
-## 7. Data provenance — real dataset pipeline (added this session)
+## 7. Data provenance — real dataset pipeline
+
+### 7.1 Households — UCI (added 2026-12-03)
 
 **Source**: [UCI Individual Household Electric Power Consumption](https://archive.ics.uci.edu/dataset/235) — one real home, 1-minute resolution, Dec 2006 – Nov 2010, 2,049,280 valid rows. Downloaded to `backend/data/uci/` (gitignored; auto-downloads if missing).
 
@@ -125,9 +127,29 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 - Standalone BASIC main meter follows `REAL_MAIN_HOURLY_W` (the real 24h curve) with proportional noise — was invented 350 W day / 180 W night
 - Room unmonitored base load: 100–200 W (was 15–45 W) — calibrated to the real residual
 - Refrigerator multiplier 0.65 → 0.45 (~96 W avg, matches real always-on circuit duty)
-- Enterprise org intentionally NOT imported: scaling residential data ×30 for offices would break the live-seam realism; real commercial data = BDG2 (roadmap)
+- Enterprise org intentionally NOT imported from UCI: scaling residential data ×30 for offices would break the live-seam realism; real commercial data = BDG2 (see §7.2)
 
 **Verified after import**: Pro daily last-30d avg **27.4 kWh** (min 7.3 / max 43.0 — real-house magnitudes); fingerprint on yesterday: 23.77 kWh actual vs 28.78 expected (−17.4%, 0 flagged hours); forecast endpoint 200 (enterprise).
+
+### 7.2 Enterprise — BDG2 (added 2026-12-03)
+
+**Source**: [Building Data Genome Project 2](https://zenodo.org/records/3887306) (Zenodo 3887306, CC-BY-4.0) — 3,053 hourly meters from 1,636 real non-residential buildings, 2016–2017. Files kept on disk (gitignored, `backend/data/bdg2/`): `electricity_cleaned.csv` (169 MB, standardized timestamps + kWh), `metadata.csv`, `weather.csv` (kept for real-weather forecast work). The 595 MB archive zip is deleted after extraction (re-downloads automatically).
+
+**Site mapping** (`backend/importers/bdg2.py`, provenance + scoring in `_candidates.csv`):
+| Demo site | Real BDG2 building | Real profile (90-day window) |
+|---|---|---|
+| Tower A - HQ | `Rat_office_Lora` | US office, avg 361 kW, clear working-hours pattern, 100% coverage |
+| Tower B - R&D | `Hog_office_Betsy` | US office campus, avg 341 kW, flatter R&D-like load, 98.4% |
+| Data Center Annex | `Peacock_education_Lucie` | 24/7 college laboratory (labs + server rooms), avg 856 kW, load factor 0.76, 100% |
+
+BDG2 has no "Data Center" primary usage — a 24/7 laboratory building is the closest honest match for the Annex's flat always-on load.
+
+**How it imports** (`python -m importers.bdg2 [--days 90]`):
+- 3 building MAIN meters get REAL hourly readings (2,160 rows each), shifted by **whole days** (+3258d) so each building's local hour-of-day shape is preserved on the demo wall clock; history ends ~2 h before "now" and the live simulator continues from it (no gap, no insert race).
+- The synthetic sub-meters (2 floor + 2 room + 2 appliance per building) become a fixed-proportion **illustrative split** of the real main's hourly energy (40% per appliance + 5% room base + 5% floor common — sums exactly to the main; conservation verified: 72,810 kWh main = 36,405 + 36,405 floors over 7d).
+- Appliance `rated_power_w` calibrated per building (e.g. VRV HVAC → 501 kW, Server Rack → 487 kW) so the LIVE bottom-up simulator continues at the real building's magnitude — verified live: Data Center 856.6 kW vs 856.2 kW real average.
+
+**Known caveat**: the SARIMAX forecast now trains on real daily consumption, but (a) its reported metrics still come from the synthetic holdout (meaningless 6,982% — disclaimer shown, walk-forward backtest = roadmap #3), and (b) the open-meteo Gurugram temperature regressor cannot correlate with replayed 2017 US-climate data, so forecast points underpredict recent actuals. Both belong to roadmap #3.
 
 ## 8. Verification log (this session — 2026-12-03)
 
@@ -143,17 +165,18 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 
 ## 9. Roadmap (remaining, in proposed order)
 
-1. **BDG2 commercial import for Enterprise org** (`importers/stubs.py` has `BDG2Importer`) — real commercial-building meter data (Building Data Genome 2: 1,636 real buildings, hourly). Fixes the gappy-enterprise-forecast issue honestly instead of scaling residential data.
+1. ~~BDG2 commercial import for Enterprise org~~ **DONE (2026-12-03)**: real hourly data in all 3 mains + calibrated live seam + illustrative labeled subs (§7.2).
 2. ~~Decide the parked `reading_daily` + rollup files (§6)~~ **DONE (2026-12-03)**: deleted (user decision, nothing referenced them).
-3. Walk-forward forecast evaluation (rolling-origin backtest) — now meaningful on real data; replace the synthetic-holdout metrics for household meters.
+3. Walk-forward forecast evaluation (rolling-origin backtest) — now urgent AND meaningful: replace the synthetic-holdout metrics (they show a meaningless 6,982% on the new real enterprise data) and reconsider the Gurugram temperature regressor for replayed foreign-climate data (it drags predictions ~50% low on enterprise mains).
 4. SARIMAX ConvergenceWarning: suppress or tune optimizer (maxiter) for cleaner logs.
 5. UK-DALE importer (second real household, appliance-level) — optional, strengthens appliance-tier realism.
 6. When user says today's work is done: open PR `feature/energy-score-weather` → `master` and merge.
 
 ## 10. Session state (for the next session)
 
-- **Branch**: `feature/energy-score-weather`. This session's work (see §5 items 5-7 and §8): live-feed data isolation, honest dashboard rewire, regression tests, stale-test fixes, parked files deleted (user decision). `master` untouched at stable baseline (5199697).
-- **⚠️ Concurrent session observed (2026-12-03 18:20)**: another AI session committed `7e9a442` ("Docs: handoff note — list all user-modified files") mid-session, labeling this session's file edits as "user edits in progress — do not touch / don't commit". That list actually describes THIS session's completed work (its `index.css` / `DashboardLayout.tsx` entries are unmodified in the tree). If a second agent session is running against this repo, close it before continuing to avoid write collisions.
-- **Servers**: backend uvicorn on 127.0.0.1:8000 (health route is `/health`, not `/api/health`); frontend Vite on 5173 (Vite dev-process lock: kill the old PID before restarting; D:-drive watcher issue makes stale servers serve old code).
-- **Dataset files on disk** (gitignored): `backend/data/uci/household_power_consumption.{zip,txt}` (~150 MB) — auto-downloads if deleted.
+- **Branch**: `feature/energy-score-weather`. This session's commits: `f9410ab` (live-feed data isolation + honest dashboards) and the BDG2 import commit (importer + docs). `master` untouched at stable baseline (5199697).
+- **⚠️ Concurrent session observed (2026-12-03 18:20)**: another AI session committed `7e9a442`/`11fd8ad` ("handoff note — user edits in progress, don't touch") mid-session, labeling this session's edits as user work. It was NOT the user's edits — it was this session's own work. If a second agent session is running against this repo, close it before continuing to avoid write collisions.
+- **Servers**: backend uvicorn on 127.0.0.1:8000 (health route is `/health`, not `/api/health`); frontend Vite on 5173 — start detached (`Start-Process cmd "/c npm run dev"` in frontend/) because tool-background timeouts kill foreground-spawned dev servers.
+- **Datasets on disk** (gitignored): `backend/data/uci/` (household, ~150 MB) and `backend/data/bdg2/` (commercial: electricity_cleaned.csv 169 MB, metadata.csv, weather.csv, scoring helpers `_pick_buildings.py` + `_candidates.csv`). Both re-download automatically if deleted.
+- **Next up (roadmap #3)**: walk-forward forecast evaluation + weather-regressor decision for replayed meters; also worth wiring BDG2 `weather.csv` into the forecast as a real-regressor option.
 - **Plain-language + labeling rules still apply**: no jargon in UI copy; simulated data always labeled; never re-save UTF-8 with PowerShell 5.1.
