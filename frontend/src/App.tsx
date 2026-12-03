@@ -38,6 +38,7 @@ import BenchmarksPage from './pages/BenchmarksPage';
 import SubscriptionPage from './pages/SubscriptionPage';
 import LandingPage from './pages/LandingPage';
 import SeeHowPage from './pages/SeeHowPage';
+import EnergyScorePage from './pages/EnergyScorePage';
 import { useRealtimeData } from './hooks/useRealtimeData';
 
 function DashboardRouter() {
@@ -84,6 +85,7 @@ function DashboardRouter() {
         <Route path="equipment" element={<EnterpriseEquipment />} />
         <Route path="forecast" element={<EnterpriseForecast />} />
         <Route path="benchmarks" element={<BenchmarksPage />} />
+        <Route path="energy-score" element={<EnergyScorePage />} />
         <Route path="reports" element={<EnterpriseReports />} />
         <Route path="team" element={<EnterpriseTeam />} />
 

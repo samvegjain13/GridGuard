@@ -20,10 +20,12 @@ from app.schemas.insights import (
     BudgetResponse,
     BudgetUpdateRequest,
     GhostResponse,
+    EnergyScoreResponse,
 )
 from app.models.building import Building
 from app.models.budget_setting import BudgetSetting
 from app.services.ghost_detector import GhostConsumptionDetector
+from app.services.energy_score import EnergyScoreService
 from app.auth.dependencies import get_current_user, require_tier
 
 router = APIRouter(tags=["Alerts & Insights"])
@@ -151,6 +153,19 @@ async def get_ghost_consumption(
     """
     result = await GhostConsumptionDetector.scan(db, current_user)
     return GhostResponse(**result)
+
+
+@router.get("/api/insights/energy-score", response_model=EnergyScoreResponse)
+async def get_energy_score(
+    current_user: User = Depends(require_tier(SubscriptionTier.ENTERPRISE)),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Composite 0-100 score per building: EUI efficiency (50) + stability (25)
+    + load factor (25). Normalized by floor area so different facilities
+    compare fairly. Includes each building's biggest improvement lever.
+    """
+    return await EnergyScoreService.compute(db, current_user)
 
 
 @router.get("/api/insights/optimization", response_model=OptimizationResponse)

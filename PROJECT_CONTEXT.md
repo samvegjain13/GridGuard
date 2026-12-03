@@ -63,7 +63,7 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 | **ENT — Facility Anomalies** | ✅ (shared with Leak Detective page) |
 | **ENT — Reports** | ✅ (static-ish content — roadmap: generate from real aggregates) |
 | **ENT — Team & Access** | ✅ |
-| **ENT — Organization Energy Score (area/occupancy-normalized)** | ⚠️ partial (EUI benchmarking exists; composite score = roadmap) |
+| **ENT — Organization Energy Score (area/occupancy-normalized)** | ✅ (added: composite 0-100 per building = EUI efficiency (50) + stability from open alerts (25) + load factor (25); ranked cards with component bars, best/weakest + biggest-lever callouts; `GET /api/insights/energy-score`; `/dashboard/energy-score`) |
 | **Energy Fingerprint (self-baseline learning)** | ⚠️ implicit in baselines; explicit per-customer profiles = roadmap |
 | **Appliance Health Intelligence (gradual drift)** | ⚠️ Leak Detective covers step changes; gradual drift = roadmap |
 | **Budget Guardian (budget vs predicted bill + risk)** | ✅ (added this session; `budget_settings` table, GET/PUT `/api/insights/budget`) |
