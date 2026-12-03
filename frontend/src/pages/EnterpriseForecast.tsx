@@ -75,14 +75,20 @@ export default function EnterpriseForecast() {
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Model Architecture</span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--accent-violet)', marginTop: 6 }}>
-            SARIMAX <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
-              {forecast?.model_info?.eval_metrics?.selected_order
-                ? `(${forecast.model_info.eval_metrics.selected_order.join(',')})x(1,0,1,7)`
-                : '(1,1,1)x(1,0,1,7)'}
-            </span>
+            {forecast?.model_info?.model_name === 'seasonal_profile_ensemble' ? (
+              <>Seasonal Profile</>
+            ) : (
+              <>SARIMAX <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+                {forecast?.model_info?.eval_metrics?.selected_order
+                  ? `(${forecast.model_info.eval_metrics.selected_order.join(',')})x(1,0,1,7)`
+                  : '(1,1,1)x(1,0,1,7)'}
+              </span></>
+            )}
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
-            Order picked by holdout accuracy · weekly seasonality
+            {forecast?.model_info?.model_name === 'seasonal_profile_ensemble'
+              ? 'Same-weekday seasonal median — won the backtest'
+              : 'Order picked by holdout accuracy · weekly seasonality'}
           </span>
         </div>
 
@@ -95,11 +101,21 @@ export default function EnterpriseForecast() {
                 : 'holdout'}
             </span>
           </div>
-          <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
-            {mape !== null && mape < 100
-              ? 'Rolling-origin backtest over the meter\'s own history'
-              : 'Backtest evaluation pending'}
-          </span>
+          {(() => {
+            const em = forecast?.model_info?.eval_metrics || {};
+            const rel = em.reliability;
+            if (!rel || rel === 'unknown') {
+              return <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>Backtest evaluation pending</span>;
+            }
+            const tone = rel === 'stable' ? 'var(--accent-emerald)' : rel === 'moderate' ? 'var(--accent-amber)' : 'var(--accent-rose)';
+            const cov = em.ci_coverage_pct != null ? ` · band covers ${em.ci_coverage_pct}% in backtest` : '';
+            return (
+              <span style={{ fontSize: '0.71875rem', marginTop: 4, display: 'block' }}>
+                <span style={{ color: tone, fontWeight: 600, textTransform: 'capitalize' }}>{rel}</span>
+                <span style={{ color: 'var(--text-secondary)' }}> — worst week {em.worst_fold_mape_percent}% off{cov}</span>
+              </span>
+            );
+          })()}
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>

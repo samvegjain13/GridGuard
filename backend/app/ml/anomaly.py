@@ -43,7 +43,7 @@ class AnomalyDetector:
         # hour of day (robust to the overall daily rhythm).
         hour_sin = np.sin(2 * np.pi * hour / 24.0)
         hour_cos = np.cos(2 * np.pi * hour / 24.0)
-        dow = ts.dt.dayofweek.astype(float).fillna(0.0)
+        dow = ts.dt.day_of_week.astype(float).fillna(0.0)
         hour_means = energy.groupby(hour).transform("mean")
         hour_stds = energy.groupby(hour).transform("std").replace(0, np.nan)
         deviation = ((energy - hour_means) / hour_stds).fillna(0.0).clip(-10, 10)

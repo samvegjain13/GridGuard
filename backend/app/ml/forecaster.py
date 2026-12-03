@@ -10,15 +10,18 @@ from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 logger = logging.getLogger("gridguard.ml.forecaster")
 
-# Small bounded candidate grid — selected by holdout MAE, not hardcoded.
-ORDER_CANDIDATES = [(1, 1, 1), (2, 1, 1), (1, 1, 2)]
+# Small bounded candidate grid — the order is selected by holdout MAE.
+ORDER_CANDIDATES = [(1, 1, 1), (2, 1, 1)]
 SEASONAL_ORDER = (1, 0, 1, 7)
 HOLDOUT_DAYS = 7
-# Rolling-origin backtest folds at origins -14d, -21d, -28d (the most recent
-# fold is the selection fold; reported metrics come from these earlier folds
-# so the reported numbers never judged the configuration that produced them).
-BACKTEST_FOLDS = 3
+# Rolling-origin backtest origins (days back), 28-day spacing so the folds
+# span ~4 months of varied conditions; with multi-year history they extend
+# across full seasons.
+BACKTEST_FOLD_ORIGINS = [14, 42, 70, 98]
+SEASONAL_FOLD_ORIGINS = [154, 224, 294, 364]
 MIN_TRAIN_DAYS = 30
+# Same-weekday pooling window for the seasonal-profile candidate.
+PROFILE_WINDOW_DAYS = 14
 
 
 def _fit_sarimax(train, exog, order):
@@ -33,19 +36,73 @@ def _fit_sarimax(train, exog, order):
         return model.fit(disp=False, maxiter=200)
 
 
+def _dow_matrix(dates) -> np.ndarray:
+    """Day-of-week one-hot features (6 dummies, Monday dropped)."""
+    dow = pd.to_datetime(pd.Series(list(dates))).dt.day_of_week.values
+    return np.column_stack([(dow == k).astype(float) for k in range(1, 7)])
+
+
+def _seasonal_profile_forecast(
+    dates: pd.Series, values: np.ndarray, train_len: int, forecast_dates: list,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Seasonal-profile candidate: predict each target day as the median of
+    same-weekday days within +/- PROFILE_WINDOW_DAYS calendar days of it in
+    the PRE-origin history. Tracks annual seasonality natively (no model
+    fit); robust for buildings with strong seasonal cycles.
+
+    Returns (predictions, lower, upper) with a spread-based 95% band.
+    """
+    hist_dates = dates.iloc[:train_len]
+    hist_vals = values[:train_len]
+    global_sd = float(np.std(hist_vals[-56:])) if train_len >= 56 else float(np.std(hist_vals))
+    preds, lows, highs = [], [], []
+    for fd in forecast_dates:
+        pool = []
+        for j in range(train_len):
+            hd = hist_dates.iloc[j]
+            if hd.day_of_week != fd.day_of_week:
+                continue
+            if abs((hd - fd).days) <= PROFILE_WINDOW_DAYS:
+                pool.append(hist_vals[j])
+        if len(pool) >= 2:
+            med = float(np.median(pool))
+            sd = float(np.std(pool))
+        else:
+            # widen the window, then fall back to the trailing month's median
+            pool = [hist_vals[j] for j in range(train_len)
+                    if hist_dates.iloc[j].day_of_week == fd.day_of_week
+                    and abs((hist_dates.iloc[j] - fd).days) <= 45]
+            if pool:
+                med = float(np.median(pool))
+                sd = float(np.std(pool)) if len(pool) >= 3 else 0.15 * med
+            else:
+                recent = hist_vals[-28:]
+                med = float(np.median(recent))
+                sd = global_sd
+        sd = max(sd, 0.08 * abs(med))  # never claim a degenerate band
+        preds.append(max(0.0, med))
+        lows.append(max(0.0, med - 1.96 * sd))
+        highs.append(med + 1.96 * sd)
+    return np.asarray(preds), np.asarray(lows), np.asarray(highs)
+
+
 class ConsumptionForecaster:
     """
     Daily consumption forecaster with graceful fallback:
-    - >= 60 days: SARIMAX time-series model with 95% confidence band.
+    - >= 60 days: model selection between SARIMAX and a seasonal-profile
+      ensemble, decided by rolling-origin backtest on the meter's own history.
     - 14-59 days: Baseline Projection using day-of-week averages.
     - < 14 days: Simple daily average extrapolation.
 
     Reliability design:
     - The trailing partial day (today, still accumulating) is dropped.
-    - Order + temperature-regressor selection happens on the most recent
-      7-day holdout; reported metrics come from a rolling-origin backtest
-      over EARLIER origins, so they never judge the configuration that
-      produced them.
+    - SARIMAX order and exogenous variant (none / temperature / day-of-week /
+      both) are selected on the most recent 7-day holdout.
+    - BOTH candidate models are then backtested on the SAME rolling-origin
+      folds at earlier origins (28-day spacing, season-spanning when history
+      allows); the lower-mean-MAE model wins and its per-fold metrics are
+      reported — including 95% CI coverage per fold.
     - The temperature regressor must measurably improve the selection fold —
       replayed datasets from other climates must not inherit fabricated
       weather correlation.
@@ -53,12 +110,12 @@ class ConsumptionForecaster:
 
     HOLDOUT_DISCLAIMER = (
         "Rolling-origin backtest over the meter's own recorded history "
-        "(7-day horizons at earlier origins). Past accuracy does not "
-        "guarantee future accuracy."
+        "(7-day horizons at earlier origins, 28-day spacing). Past accuracy "
+        "does not guarantee future accuracy."
     )
 
     # In-process cache: backtests are deterministic for a given series, so
-    # repeat calls (page refreshes) skip the ~10 model fits.
+    # repeat calls (page refreshes) skip the model fits.
     _BACKTEST_CACHE: Dict[tuple, Dict[str, Any]] = {}
 
     @staticmethod
@@ -71,7 +128,7 @@ class ConsumptionForecaster:
     ) -> Dict[str, Any]:
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        if not daily_totals:
+        def _insufficient() -> Dict[str, Any]:
             return {
                 "forecast_type": "Estimated Projection — Insufficient Data",
                 "points": [],
@@ -86,6 +143,9 @@ class ConsumptionForecaster:
                     "disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER,
                 },
             }
+
+        if not daily_totals:
+            return _insufficient()
 
         df = pd.DataFrame(daily_totals)
         df["date"] = pd.to_datetime(df["date"])
@@ -97,29 +157,17 @@ class ConsumptionForecaster:
         df = df[df["date"] != today_utc]
         num_days = len(df)
         if num_days == 0:
-            return {
-                "forecast_type": "Estimated Projection — Insufficient Data",
-                "points": [],
-                "model_info": {
-                    "model_name": "baseline_fallback",
-                    "model_version": "1.0.0",
-                    "status": "ready",
-                    "trained_on": "meter_history",
-                    "training_rows": 0,
-                    "trained_at": now_iso,
-                    "eval_metrics": {"_disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER},
-                    "disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER,
-                },
-            }
+            return _insufficient()
         last_date = df["date"].iloc[-1]
         # Plain RangeIndex — SARIMAX does not need a DatetimeIndex and statsmodels
         # rejects tz-aware / frequency-less datetime indexes on some versions.
         series = pd.Series(df["energy_kwh"].astype(float).values)
+        dates = df["date"].reset_index(drop=True)
 
-        # Optional exogenous regressor: daily mean temperature.
-        # Candidate only — kept only if it improves the selection fold below.
-        exog_full = None
-        exog_future = None
+        future_dates = [last_date + timedelta(days=i + 1) for i in range(forecast_days)]
+
+        # ---- Exogenous variant candidates for SARIMAX ----
+        variants: Dict[str, tuple] = {"none": (None, None)}
         if temp_history and temp_future:
             try:
                 hist = np.array(temp_history, dtype=float)
@@ -137,113 +185,263 @@ class ConsumptionForecaster:
                     else:
                         pad = np.full(forecast_days - len(fut), float(np.mean(fut)))
                         fut = np.concatenate([fut, pad])
-                    exog_full = hist.reshape(-1, 1)
-                    exog_future = fut.reshape(-1, 1)
+                    temp_full = hist.reshape(-1, 1)
+                    temp_fut = fut.reshape(-1, 1)
+                    variants["temp"] = (temp_full, temp_fut)
             except Exception as exc:
-                logger.warning("Weather exog prep failed (%s); continuing temperature-free.", exc)
-                exog_full = exog_future = None
+                logger.warning("Weather exog prep failed (%s); continuing without temperature.", exc)
+        try:
+            dow_full = _dow_matrix(df["date"])
+            dow_fut = _dow_matrix(future_dates)
+            variants["dow"] = (dow_full, dow_fut)
+            if temp_history and temp_future and "temp" in variants:
+                variants["temp+dow"] = (
+                    np.hstack([variants["temp"][0], dow_full]),
+                    np.hstack([variants["temp"][1], dow_fut]),
+                )
+        except Exception as exc:
+            logger.warning("DOW feature prep failed (%s); day-of-week variant unavailable.", exc)
 
         if num_days >= 60:
             try:
-                # ---- Selection fold: most recent 7 complete days ----
+                # ---- Stage 1: pick the SARIMAX order on the recent holdout ----
                 train_s = series.iloc[:-HOLDOUT_DAYS]
                 test_s = series.iloc[-HOLDOUT_DAYS:]
-                exog_train = exog_full[: len(train_s)] if exog_full is not None else None
-                exog_test = exog_full[len(train_s): len(train_s) + HOLDOUT_DAYS] if exog_full is not None else None
 
-                def _holdout_mae(order: tuple, use_exog: bool) -> tuple[float, np.ndarray]:
-                    ex_tr = exog_train if use_exog else None
-                    fit = _fit_sarimax(train_s, ex_tr, order)
-                    pred = np.asarray(fit.forecast(steps=HOLDOUT_DAYS, exog=exog_test if use_exog else None))
-                    return float(np.mean(np.abs(test_s.values - pred))), pred
+                def _holdout_pred(order, exog_tr, exog_te):
+                    fit = _fit_sarimax(train_s, exog_tr, order)
+                    return np.asarray(fit.forecast(steps=HOLDOUT_DAYS, exog=exog_te))
 
-                candidates = []
+                best_order, best_mae = None, None
                 for order in ORDER_CANDIDATES:
                     try:
-                        mae_plain, pred_plain = _holdout_mae(order, use_exog=False)
-                        candidates.append((mae_plain, order, False, pred_plain))
-                        if exog_full is not None:
-                            mae_exog, pred_exog = _holdout_mae(order, use_exog=True)
-                            candidates.append((mae_exog, order, True, pred_exog))
+                        pred = _holdout_pred(order, None, None)
+                        mae = float(np.mean(np.abs(test_s.values - pred)))
+                        if best_mae is None or mae < best_mae:
+                            best_order, best_mae = order, mae
                     except Exception as exc:
                         logger.warning("Candidate SARIMAX %s failed: %s", order, exc)
-                if not candidates:
+                if best_order is None:
                     raise RuntimeError("all SARIMAX candidates failed")
 
-                sel_mae, chosen_order, use_exog, sel_pred = min(candidates, key=lambda c: c[0])
+                # ---- Stage 2: pick the exogenous variant with that order ----
+                chosen_variant, chosen_mae = "none", best_mae
+                for name, (m_full, m_fut) in variants.items():
+                    if name == "none":
+                        continue
+                    try:
+                        pred = _holdout_pred(
+                            best_order,
+                            m_full[: len(train_s)],
+                            m_full[len(train_s): len(train_s) + HOLDOUT_DAYS],
+                        )
+                        mae = float(np.mean(np.abs(test_s.values - pred)))
+                        if mae < chosen_mae:
+                            chosen_variant, chosen_mae = name, mae
+                    except Exception as exc:
+                        logger.warning("Exog variant %s failed: %s", name, exc)
+                use_exog = chosen_variant != "none"
 
-                # ---- Rolling-origin backtest at earlier origins ----
-                cache_key = (
-                    hash(tuple(np.round(series.values, 4))),
-                    chosen_order,
-                    use_exog,
-                    bool(exog_full is not None),
-                )
+                # ---- Rolling-origin backtest: candidate SPECS + profile ----
+                # The backtest compares ALL candidate specs on the SAME folds:
+                # the selection-fold winner (above), the temperature spec
+                # (seasonal signal the recent week may not show), and the
+                # seasonal-profile model. The lowest-mean-MAE spec wins.
+                origins = list(BACKTEST_FOLD_ORIGINS)
+                if num_days >= 400:
+                    origins += SEASONAL_FOLD_ORIGINS
+                cache_key = ("v2", hash(tuple(np.round(series.values, 4))))
                 cached = ConsumptionForecaster._BACKTEST_CACHE.get(cache_key)
                 if cached is not None:
                     backtest = cached
                 else:
-                    backtest = {"folds": [], "selected_order": list(chosen_order), "used_exog": use_exog}
-                    for k in range(2, 2 + BACKTEST_FOLDS):
-                        train_k = series.iloc[:-HOLDOUT_DAYS * k]
+                    spec_defs: list[tuple[str, tuple, str]] = [
+                        ("sarimax:" + chosen_variant, best_order, chosen_variant)
+                    ]
+                    for alt in ("temp+dow", "dow", "temp"):
+                        if alt in variants and all(s[2] != alt for s in spec_defs):
+                            spec_defs.append((f"sarimax:{alt}", best_order, alt))
+                            if len(spec_defs) >= 3:
+                                break
+
+                    spec_folds: Dict[str, list] = {}
+                    spec_fold_residuals: Dict[str, list] = {}
+                    spec_fold_halfwidths: Dict[str, list] = {}
+                    for spec_key, order, variant in spec_defs:
+                        m_full, m_fut = variants[variant]
+                        use_exog = variant != "none"
+                        folds_spec = []
+                        residuals, halfwidths = [], []
+                        for origin in origins:
+                            train_k = series.iloc[:-origin]
+                            if len(train_k) < MIN_TRAIN_DAYS:
+                                break
+                            test_k = series.iloc[-origin: -origin + HOLDOUT_DAYS]
+                            if len(test_k) < HOLDOUT_DAYS:
+                                break
+                            try:
+                                ex_tr = m_full[: len(train_k)] if use_exog else None
+                                ex_te = m_full[len(train_k): len(train_k) + HOLDOUT_DAYS] if use_exog else None
+                                fit_k = _fit_sarimax(train_k, ex_tr, order)
+                                fc_k = fit_k.get_forecast(steps=HOLDOUT_DAYS, exog=ex_te)
+                                pred_k = np.asarray(fc_k.predicted_mean)
+                                ci_k = np.asarray(fc_k.conf_int(alpha=0.05))
+                                err = test_k.values - pred_k
+                                mask = test_k.values > 0.5
+                                covered = np.sum(
+                                    (test_k.values >= ci_k[:, 0]) & (test_k.values <= np.maximum(ci_k[:, 1], pred_k))
+                                )
+                                folds_spec.append({
+                                    "origin_days_back": origin,
+                                    "mae_kwh": round(float(np.mean(np.abs(err))), 2),
+                                    "rmse_kwh": round(float(np.sqrt(np.mean(err ** 2))), 2),
+                                    "mape_percent": round(float(np.mean(np.abs(err[mask] / test_k.values[mask])) * 100.0), 1) if mask.any() else None,
+                                    "ci_coverage_pct": round(float(100.0 * covered / len(test_k)), 1),
+                                })
+                                residuals.extend(err.tolist())
+                                halfwidths.extend(
+                                    ((np.maximum(ci_k[:, 1], pred_k) - ci_k[:, 0]) / 2.0).tolist()
+                                )
+                            except Exception as exc:
+                                logger.warning("Backtest fold -%dd failed for %s: %s", origin, spec_key, exc)
+                        if folds_spec:
+                            spec_folds[spec_key] = folds_spec
+                            spec_fold_residuals[spec_key] = residuals
+                            spec_fold_halfwidths[spec_key] = halfwidths
+
+                    # Seasonal-profile candidate (no fitting)
+                    profile_folds = []
+                    for origin in origins:
+                        train_k = series.iloc[:-origin]
                         if len(train_k) < MIN_TRAIN_DAYS:
                             break
-                        test_k = series.iloc[-HOLDOUT_DAYS * k: -HOLDOUT_DAYS * (k - 1)]
-                        ex_tr = exog_full[: len(train_k)] if (exog_full is not None and use_exog) else None
-                        ex_te = (
-                            exog_full[len(train_k): len(train_k) + HOLDOUT_DAYS]
-                            if (exog_full is not None and use_exog) else None
-                        )
+                        test_k = series.iloc[-origin: -origin + HOLDOUT_DAYS]
+                        if len(test_k) < HOLDOUT_DAYS:
+                            break
+                        test_dates_k = dates.iloc[-origin: -origin + HOLDOUT_DAYS]
                         try:
-                            fit_k = _fit_sarimax(train_k, ex_tr, chosen_order)
-                            pred_k = np.asarray(
-                                fit_k.forecast(steps=len(test_k), exog=ex_te)
+                            p_k, lo_k, hi_k = _seasonal_profile_forecast(
+                                dates, series.values, len(train_k),
+                                list(test_dates_k),
                             )
-                            err = test_k.values - pred_k
-                            mae_k = float(np.mean(np.abs(err)))
-                            rmse_k = float(np.sqrt(np.mean(err ** 2)))
+                            err = test_k.values - p_k
                             mask = test_k.values > 0.5
-                            mape_k = (
-                                float(np.mean(np.abs(err[mask] / test_k.values[mask])) * 100.0)
-                                if mask.any() else None
+                            covered = np.sum(
+                                (test_k.values >= lo_k) & (test_k.values <= np.maximum(hi_k, p_k))
                             )
-                            backtest["folds"].append({
-                                "origin_days_back": HOLDOUT_DAYS * k,
-                                "mae_kwh": round(mae_k, 2),
-                                "rmse_kwh": round(rmse_k, 2),
-                                "mape_percent": round(mape_k, 1) if mape_k is not None else None,
+                            profile_folds.append({
+                                "origin_days_back": origin,
+                                "mae_kwh": round(float(np.mean(np.abs(err))), 2),
+                                "rmse_kwh": round(float(np.sqrt(np.mean(err ** 2))), 2),
+                                "mape_percent": round(float(np.mean(np.abs(err[mask] / test_k.values[mask])) * 100.0), 1) if mask.any() else None,
+                                "ci_coverage_pct": round(float(100.0 * covered / len(test_k)), 1),
                             })
                         except Exception as exc:
-                            logger.warning("Backtest fold -%dd failed: %s", HOLDOUT_DAYS * k, exc)
+                            logger.warning("Profile backtest fold -%dd failed: %s", origin, exc)
+                    if profile_folds:
+                        spec_folds["profile"] = profile_folds
+
+                    # Winner = lowest mean MAE across the same folds
+                    spec_mean_mae = {
+                        key: float(np.mean([f["mae_kwh"] for f in fs]))
+                        for key, fs in spec_folds.items()
+                    }
+                    winner_key = min(spec_mean_mae, key=spec_mean_mae.get)
+                    winner_variant = winner_key.split(":", 1)[1] if winner_key.startswith("sarimax:") else chosen_variant
+                    # Conformal calibration: scale the future 95% band by the
+                    # 95th percentile of |backtest residual| / CI half-width.
+                    # If the band was overconfident in the backtest, the future
+                    # band widens so nominal ~95% coverage is actually honest.
+                    w_res = spec_fold_residuals.get(winner_key, [])
+                    w_hw = spec_fold_halfwidths.get(winner_key, [])
+                    ratios = [
+                        abs(r) / max(h, 1e-9)
+                        for r, h in zip(w_res, w_hw) if h and np.isfinite(h) and h > 0
+                    ]
+                    ci_scale = float(np.quantile(ratios, 0.95)) if len(ratios) >= 10 else 1.0
+                    backtest = {
+                        "winner": winner_key,
+                        "candidate_mean_mae": {k: round(v, 2) for k, v in spec_mean_mae.items()},
+                        "selected_order": list(best_order),
+                        "selected_exog": winner_variant,
+                        "ci_scale": round(ci_scale, 3),
+                        "folds": spec_folds[winner_key],
+                    }
                     ConsumptionForecaster._BACKTEST_CACHE[cache_key] = backtest
                     if len(ConsumptionForecaster._BACKTEST_CACHE) > 64:
-                        # keep the cache bounded
                         ConsumptionForecaster._BACKTEST_CACHE.pop(next(iter(ConsumptionForecaster._BACKTEST_CACHE)))
 
                 folds = backtest["folds"]
-                if folds:
-                    maes = [f["mae_kwh"] for f in folds]
-                    rmses = [f["rmse_kwh"] for f in folds]
-                    mapes = [f["mape_percent"] for f in folds if f["mape_percent"] is not None]
-                    mae = float(np.mean(maes))
-                    rmse = float(np.mean(rmses))
-                    mape = float(np.mean(mapes)) if mapes else None
-                    worst_mape = max(mapes) if mapes else None
-                else:
-                    # Backtest folds unavailable — report the selection fold only.
-                    err = test_s.values - sel_pred
-                    mae = float(np.mean(np.abs(err)))
-                    rmse = float(np.sqrt(np.mean(err ** 2)))
-                    mask = test_s.values > 0.5
-                    mape = float(np.mean(np.abs(err[mask] / test_s.values[mask])) * 100.0) if mask.any() else None
-                    worst_mape = mape
+                winner_key = backtest.get("winner", "sarimax:none")
+                winner_is_profile = winner_key == "profile"
+                winner_variant = backtest.get("selected_exog", "none")
+                maes = [f["mae_kwh"] for f in folds]
+                rmses = [f["rmse_kwh"] for f in folds]
+                mapes = [f["mape_percent"] for f in folds if f["mape_percent"] is not None]
+                covs = [f["ci_coverage_pct"] for f in folds]
+                mae = float(np.mean(maes)) if maes else None
+                rmse = float(np.mean(rmses)) if rmses else None
+                mape = float(np.mean(mapes)) if mapes else None
+                worst_mape = max(mapes) if mapes else None
+                coverage = float(np.mean(covs)) if covs else None
 
-                # ---- Full fit with the chosen spec for the future forecast ----
-                full_fit = _fit_sarimax(
-                    series, exog_full if use_exog else None, chosen_order
-                )
+                # ---- Future forecast from the winning model ----
+                if winner_is_profile:
+                    p, lo, hi = _seasonal_profile_forecast(
+                        dates, series.values, num_days, future_dates
+                    )
+                    points = [
+                        {
+                            "date": (last_date + timedelta(days=i + 1)).strftime("%Y-%m-%d"),
+                            "predicted_kwh": round(max(0.0, float(p[i])), 2),
+                            "lower_bound_kwh": round(max(0.0, float(lo[i])), 2),
+                            "upper_bound_kwh": round(max(float(lo[i]), float(hi[i])), 2),
+                        }
+                        for i in range(forecast_days)
+                    ]
+                    info = {
+                        "model_name": "seasonal_profile_ensemble",
+                        "model_version": "1.4.0",
+                        "status": "ready",
+                        "trained_on": "meter_history",
+                        "training_rows": num_days,
+                        "trained_at": now_iso,
+                        "eval_metrics": {
+                            "backtest_folds": len(folds),
+                            "fold_horizon_days": HOLDOUT_DAYS,
+                            "fold_spacing_days": 28,
+                            "mae_kwh": round(mae, 2) if mae is not None else None,
+                            "rmse_kwh": round(rmse, 2) if rmse is not None else None,
+                            "mape_percent": round(mape, 1) if mape is not None else None,
+                            "worst_fold_mape_percent": round(worst_mape, 1) if worst_mape is not None else None,
+                            "ci_coverage_pct": round(coverage, 1) if coverage is not None else None,
+                            "reliability": (
+                                "stable" if (worst_mape is not None and worst_mape <= 15)
+                                else "moderate" if (worst_mape is not None and worst_mape <= 35)
+                                else "volatile" if worst_mape is not None
+                                else "unknown"
+                            ),
+                            "fold_details": folds,
+                            "candidate_mean_mae": backtest.get("candidate_mean_mae"),
+                            "_disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER,
+                        },
+                        "disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER,
+                    }
+                    return {
+                        "forecast_type": "Seasonal Profile Forecast",
+                        "points": points,
+                        "model_info": info,
+                    }
+
+                # SARIMAX winner: full fit for the future forecast with the
+                # winning exogenous variant; the 95% band is conformally scaled
+                # by the backtest error quantiles so its coverage is honest.
+                m_full, m_fut = variants[winner_variant]
+                use_exog = winner_variant != "none"
+                ci_scale = float(backtest.get("ci_scale", 1.0) or 1.0)
+                full_fit = _fit_sarimax(series, m_full if use_exog else None, best_order)
                 forecast_res = full_fit.get_forecast(
-                    steps=forecast_days, exog=exog_future if use_exog else None
+                    steps=forecast_days, exog=m_fut if use_exog else None
                 )
                 mean_pred = forecast_res.predicted_mean
                 conf_int = forecast_res.conf_int(alpha=0.05)
@@ -252,8 +450,9 @@ class ConsumptionForecaster:
                 for i in range(forecast_days):
                     f_date = (last_date + timedelta(days=i + 1)).strftime("%Y-%m-%d")
                     val = max(0.0, float(mean_pred.iloc[i]))
-                    low = max(0.0, float(conf_int.iloc[i, 0]))
-                    high = max(val, float(conf_int.iloc[i, 1]))
+                    half = abs(float(conf_int.iloc[i, 1]) - float(conf_int.iloc[i, 0])) / 2.0 * ci_scale
+                    low = max(0.0, val - half)
+                    high = val + half
                     points.append({
                         "date": f_date,
                         "predicted_kwh": round(val, 2),
@@ -261,9 +460,20 @@ class ConsumptionForecaster:
                         "upper_bound_kwh": round(high, 2),
                     })
 
+                # Reliability grade from the worst backtest fold — the UI uses
+                # this to tell the user how much to trust the horizon.
+                if worst_mape is None:
+                    reliability = "unknown"
+                elif worst_mape <= 15:
+                    reliability = "stable"
+                elif worst_mape <= 35:
+                    reliability = "moderate"
+                else:
+                    reliability = "volatile"
+
                 info = {
                     "model_name": "sarimax_daily_consumption",
-                    "model_version": "1.3.0",
+                    "model_version": "1.4.0",
                     "status": "ready",
                     "trained_on": "meter_history",
                     "training_rows": num_days,
@@ -271,34 +481,36 @@ class ConsumptionForecaster:
                     "eval_metrics": {
                         "backtest_folds": len(folds),
                         "fold_horizon_days": HOLDOUT_DAYS,
-                        "mae_kwh": round(mae, 2),
-                        "rmse_kwh": round(rmse, 2),
+                        "fold_spacing_days": 28,
+                        "mae_kwh": round(mae, 2) if mae is not None else None,
+                        "rmse_kwh": round(rmse, 2) if rmse is not None else None,
                         "mape_percent": round(mape, 1) if mape is not None else None,
                         "worst_fold_mape_percent": round(worst_mape, 1) if worst_mape is not None else None,
+                        "ci_coverage_pct": round(coverage, 1) if coverage is not None else None,
+                        "ci_scale_factor": round(ci_scale, 3),
+                        "reliability": reliability,
                         "fold_details": folds,
-                        "selected_order": backtest.get("selected_order", list(chosen_order)),
+                        "selected_order": backtest.get("selected_order", list(best_order)),
+                        "selected_exog": winner_variant,
+                        "candidate_mean_mae": backtest.get("candidate_mean_mae"),
                         "_disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER,
                     },
                     "disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER,
                 }
-                if exog_full is not None:
-                    info["weather"] = {
-                        "enabled": use_exog,
-                        "source": "open-meteo",
-                        "regressor": "daily mean temperature",
-                        "selected": (
-                            "with-temperature (improved the selection fold)"
-                            if use_exog
-                            else "temperature-free (regressor did not improve the holdout)"
-                        ),
-                        "history_days_used": int(len(exog_full)),
-                        "forecast_days_used": int(len(exog_future)),
-                    }
+                weather_used = use_exog and winner_variant in ("temp", "temp+dow")
+                info["weather"] = {
+                    "enabled": weather_used,
+                    "source": "open-meteo",
+                    "regressor": "daily mean temperature",
+                    "selected": f"{winner_variant} (lowest backtest MAE among candidates)",
+                }
                 if artifact_path:
                     info["artifact"] = artifact_path
 
                 return {
-                    "forecast_type": "ML Forecast (SARIMAX)" + (" · weather-aware" if use_exog else ""),
+                    "forecast_type": "ML Forecast (SARIMAX)" + (
+                        " · weather-aware" if weather_used else ""
+                    ),
                     "points": points,
                     "model_info": info,
                 }

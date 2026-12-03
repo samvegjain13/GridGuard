@@ -386,10 +386,14 @@ class BDG2Importer(BaseDatasetImporter):
 
                 # 4. Calibrate appliance rated power so the LIVE bottom-up sum
                 #    continues at the real building's magnitude after import.
-                #    The engine's hardcoded room/floor base loads are negligible
-                #    at commercial scale, so each appliance meter must carry
-                #    HALF the building average (2 appliances = 100%).
-                avg_main_w = (sum(main_energy) / max(1, len(main_energy))) * 1000.0
+                #    The seam must match the RECENT level (the simulator
+                #    continues from the series end), not the whole-window
+                #    average — seasonal buildings swing 2x between summer and
+                #    winter. The engine's hardcoded room/floor base loads are
+                #    negligible at commercial scale, so each appliance meter
+                #    carries HALF the recent average (2 appliances = 100%).
+                recent_hours = main_energy[-min(2160, len(main_energy)):]
+                avg_main_w = (sum(recent_hours) / max(1, len(recent_hours))) * 1000.0
                 for f_idx, app_meter in enumerate(app_meters):
                     target_avg_w = avg_main_w * 0.50
                     res = await db.execute(
