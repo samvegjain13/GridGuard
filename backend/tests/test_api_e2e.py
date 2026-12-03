@@ -60,7 +60,12 @@ async def test_e2e_auth_tier_gating_and_analytics():
         fc = await client.get(f"/api/forecast/consumption?meter_id={main_ent_meter['id']}&days=7", headers=ent_hdr)
         assert fc.status_code == 200
         fc_json = fc.json()
-        assert fc_json["forecast_type"] == "ML Forecast (SARIMAX)"
+        assert fc_json["forecast_type"].startswith("ML Forecast (SARIMAX)")
+        # Weather-aware runs append the suffix; temperature-free fallback does not.
+        assert fc_json["forecast_type"] in (
+            "ML Forecast (SARIMAX)",
+            "ML Forecast (SARIMAX) · weather-aware",
+        )
         assert len(fc_json["points"]) == 7
         assert "_disclaimer" in fc_json["model_info"]["eval_metrics"]
 

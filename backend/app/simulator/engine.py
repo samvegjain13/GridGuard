@@ -11,6 +11,7 @@ from sqlalchemy import select, text
 from app.config import settings
 from app.database import AsyncSessionLocal
 from app.models.meter import Meter
+from app.models.building import Building
 from app.models.appliance import Appliance
 from app.models.occupancy_sensor import OccupancySensor
 from app.models.occupancy_event import OccupancyEvent
@@ -93,6 +94,8 @@ class SimulatorEngine:
 
         # In-memory ring buffer for live 5s chart streaming
         self.ring_buffers: Dict[str, deque] = {}
+        # meter_id (str) -> org_id (str) — lets WS/SSE scope the live feed per organization
+        self.meter_orgs: Dict[str, Optional[str]] = {}
         self.window_cursors: Dict[str, AggregationWindowCursor] = {}
         self.pending_queue: asyncio.Queue[AggregatedBatch] = asyncio.Queue()
 
@@ -188,10 +191,13 @@ class SimulatorEngine:
             "expires_at": datetime.now(timezone.utc) + timedelta(minutes=duration_minutes),
         }
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self, org_id: Optional[str] = None) -> Dict[str, Any]:
         latest_readings = [
             buf[-1] for buf in self.ring_buffers.values() if len(buf) > 0
         ]
+        if org_id is not None:
+            # Data isolation: only expose this organization's meters.
+            latest_readings = [r for r in latest_readings if r.get("org_id") == org_id]
         return {
             "state": self.state,
             "tick_seconds": self.tick_seconds,
@@ -320,6 +326,14 @@ class SimulatorEngine:
                     sensors_res = await db.execute(select(OccupancySensor).where(OccupancySensor.is_active == True))
                     sensors = sensors_res.scalars().all()
 
+                    # Refresh meter -> org map so the live feed can be scoped per organization
+                    buildings_res = await db.execute(select(Building.id, Building.org_id))
+                    building_orgs = {str(bid): str(org) for bid, org in buildings_res.all() if org is not None}
+                    self.meter_orgs = {
+                        str(m.id): building_orgs.get(str(m.building_id))
+                        for m in meters
+                    }
+
                     self.active_meters_count = len(meters)
 
                     # 1. Simulate occupancy sensors (state-change persistence)
@@ -429,6 +443,7 @@ class SimulatorEngine:
                             "meter_id": mid_str,
                             "label": m.label,
                             "meter_type": m.meter_type.value if hasattr(m.meter_type, "value") else m.meter_type,
+                            "org_id": self.meter_orgs.get(mid_str),
                             "power_w": p_val,
                             "timestamp": now.isoformat(),
                             "is_simulated": True,

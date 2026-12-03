@@ -1,7 +1,7 @@
 # GridGuard — Project Context
 
 > Living document. Update after every meaningful change (Part 14, Phase 6 of the product spec).
-> Last updated: after **real-dataset import (UCI) + simulator calibration** — household meters now run on real measurements; see §7 Data Provenance.
+> Last updated: after **live-feed data isolation fix + honest dashboard rewire + interrupted browser verification** (see §8).
 
 ---
 
@@ -91,6 +91,9 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 2. SARIMAX crashed (`No supported index is available`) → all forecasts silently fell back to baseline. Fixed by passing a plain RangeIndex series; MAPE now skips near-zero test days.
 3. Cross-org 403s: dashboards queried the shared live-feed meter (belongs to another org). Pro dashboard now resolves its own org's meter via `/api/meters` (race-free) with live-feed only as last resort.
 4. Frontend mojibake incident (₹ → â‚¹) from a PowerShell re-save — repaired; rule: **never re-save UTF-8 source with PowerShell 5.1; use Node or the write/edit tools.**
+5. **Cross-org LIVE feed leak (fixed 2026-12-03)**: the WS/SSE hub and `/api/simulator/status` broadcast **all 74 simulated meters** to every connected user — the Basic household dashboard showed an Enterprise building's 43 kW main supply and its room meters. Fix: the simulator tags every ring-buffer reading with `org_id` (building → org map refreshed each tick); the WS/SSE hub and the status endpoint filter per connection using the org already embedded in tickets/JWTs (fail-closed: no org → no telemetry). Regression tests in `backend/tests/test_realtime_scoping.py`.
+6. **WS ticket org type mismatch (fixed 2026-12-03)**: tickets carried `org_id` as a UUID object while readings carry it as a string — `UUID == "str"` is always False, so every WS connection silently received zero readings. Normalize to `str` on both WS and SSE ticket paths.
+7. **Fabricated dashboard content removed (fixed 2026-12-03)**: EnergyFlowMap rendered a hardcoded villa/HQ layout with invented room power splits and a fake "accuracy check" stamp; DailyEnergyStory showed invented boardroom/server-room narratives; LiveEventStream seeded fake boardroom/server-room events on every tier; ProDashboard had invented hourly-sine/pie-chart fallbacks and hardcoded 48.6 kWh / 5200 W / −8.4% / "8 sub-meters" values. All now render only the org's real meters/readings (EnergyFlowMap built from `/api/meters` via `parent_meter_id`), with honest loading/empty states, and the story card is computed from real hourly data (PRO only — the hourly endpoint is PRO-gated, so Basic shows the live event stream instead).
 
 ## 6. Known issues / tech debt
 
@@ -126,15 +129,17 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 
 **Verified after import**: Pro daily last-30d avg **27.4 kWh** (min 7.3 / max 43.0 — real-house magnitudes); fingerprint on yesterday: 23.77 kWh actual vs 28.78 expected (−17.4%, 0 flagged hours); forecast endpoint 200 (enterprise).
 
-## 8. Verification log (this session)
+## 8. Verification log (this session — 2026-12-03)
 
-- `tsc -b` clean; `vite build` ✅
-- Browser end-to-end: all 3 demo personas logged in; drill-down exercised; charts render live data; light+dark verified
-- API check: `/api/forecast/consumption` returns SARIMAX result with metrics ✅
-- **Dataset import verified**: `--list-meters` resolves both targets; import inserted 248,726 real rows (2 × 124,363) after deleting ~2.5k synthetic rows per meter; WAL "database is locked" retries absorbed the concurrent import cleanly
-- **Post-import API verification**: Pro daily 30d = 31 days, avg 27.4 kWh (real-house scale); hourly yesterday real shape; fingerprint `ready` with 29 days observed; forecast 200 (ENTERPRISE tier gate confirmed — PRO gets 403 by design)
+- `tsc -b` clean; full backend pytest suite **6 files pass** (added `test_realtime_scoping.py` — WS snapshot scoping, `_scope_readings` unit, status-polling scoping).
+- Fixed two stale tests that never ran against the current demo DB: e2e forecast-type (weather-aware suffix) and enterprise building names (seed generations differ; the long-lived demo DB predates the current seed — noted in §6).
+- **Browser end-to-end, all 3 personas, zero console errors**:
+  - **Basic**: flow map shows own meter (2.3 kW live, was 43.3 kW cross-org), honest single-meter note, real 30-day chart, real projected invoice ₹5,618, real today's peak 3,722 W, day-over-day −22.8%.
+  - **Pro**: flow map renders the REAL hierarchy (Villa Main 2,017 W → Master Bedroom/Living Room/Kitchen meters with live W and appliance counts); Ghost Power card live.
+  - **Pro — Hourly Usage (the interrupted check from last session)**: verified with real UCI data — Today 19 kWh (partial), Yesterday 24 kWh / busiest hour 11 PM / 2,953 W / fingerprint −17.4% "all hours normal" (matches §7's recorded 23.77 vs 28.78 expected), learned from 29 real days.
+  - **Enterprise**: 32.3 kW across 3 sites, org-scoped live demands per building.
+- `/api/simulator/status` verified org-scoped: BASIC user gets 1 reading (own meter), ENTERPRISE gets 21, global `active_meters` unchanged at 74.
 - Demo logins: `basic@demo.gridguard` / `pro@demo.gridguard` / `enterprise@demo.gridguard`, password `GridGuard-Demo-2026!`
-- **NOT yet verified in browser**: Hourly Usage page visual with real data (interrupted); Basic org dashboard after import. Do this next session.
 
 ## 9. Roadmap (remaining, in proposed order)
 
@@ -147,9 +152,8 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 
 ## 10. Session state (for the next session)
 
-- **Branch**: `feature/energy-score-weather` — commits today: Energy Score, Appliance Health + 30s, weather-aware ML + persistence, live Reports, docs, **Energy Fingerprint (e6ef830)**, then the dataset-import commit (this session). `master` untouched at stable baseline (5199697).
-- **Servers at handoff**: BOTH down (frontend Vite exited first, then backend uvicorn — session was wrapping up). In the new session start both fresh: `cd backend; python -m uvicorn app.main:app --port 8000` and `cd frontend; npm run dev` (Vite proxies /api → 8000). A transient `SeeHowPage is not defined` error in the Vite log was mid-edit HMR churn — a browser refresh clears it.
-- **User edits in progress (do not touch)**: after the dataset-import commit, the user was editing these files (all uncommitted, verified via git status at wrap-up) — backend: `app/routers/realtime.py`, `app/routers/simulator.py`, `app/simulator/engine.py`, `tests/test_api_e2e.py`, `tests/test_enterprise_hierarchy.py`; frontend: `BasicDashboard.tsx`, `ProDashboard.tsx`, `EnterpriseDashboard.tsx`, `EnergyFlowMap.tsx`, `DailyEnergyStory.tsx`, `LiveEventStream.tsx`, `index.css`, `DashboardLayout.tsx` and possibly more. Treat as user work: don't overwrite, don't include in commits unless the user asks. (The §6 "parked" files are also still in the tree.)
-- **Uncommitted at handoff**: `backend/importers/uci.py`, `backend/importers/calibrate.py`, `backend/app/simulator/calibration_uci.py`, `backend/app/simulator/engine.py` (calibrated base loads), `backend/app/simulator/profiles/indian_household.yaml` (fridge + provenance), this file — commit together as the dataset-import change. The §6 "parked" files (`reading_daily.py`, `reading_rollup.py`, `models/__init__.py` export) stay OUT of that commit until decided.
+- **Branch**: `feature/energy-score-weather`. This session's work (see §5 items 5-7 and §8): live-feed data isolation, honest dashboard rewire, regression tests, stale-test fixes, parked files deleted (user decision). `master` untouched at stable baseline (5199697).
+- **⚠️ Concurrent session observed (2026-12-03 18:20)**: another AI session committed `7e9a442` ("Docs: handoff note — list all user-modified files") mid-session, labeling this session's file edits as "user edits in progress — do not touch / don't commit". That list actually describes THIS session's completed work (its `index.css` / `DashboardLayout.tsx` entries are unmodified in the tree). If a second agent session is running against this repo, close it before continuing to avoid write collisions.
+- **Servers**: backend uvicorn on 127.0.0.1:8000 (health route is `/health`, not `/api/health`); frontend Vite on 5173 (Vite dev-process lock: kill the old PID before restarting; D:-drive watcher issue makes stale servers serve old code).
 - **Dataset files on disk** (gitignored): `backend/data/uci/household_power_consumption.{zip,txt}` (~150 MB) — auto-downloads if deleted.
 - **Plain-language + labeling rules still apply**: no jargon in UI copy; simulated data always labeled; never re-save UTF-8 with PowerShell 5.1.

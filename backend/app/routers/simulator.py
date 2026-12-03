@@ -16,7 +16,9 @@ router = APIRouter(prefix="/api/simulator", tags=["Simulator Control"])
 
 @router.get("/status", response_model=SimulatorStatusResponse)
 async def get_simulator_status(current_user: User = Depends(get_current_user)):
-    return SimulatorStatusResponse(**simulator_engine.get_status())
+    # Data isolation: the polling fallback only exposes this org's meters.
+    org_key = str(current_user.org_id) if current_user.org_id else None
+    return SimulatorStatusResponse(**simulator_engine.get_status(org_id=org_key))
 
 
 @router.post("/start", response_model=SimulatorStatusResponse)
