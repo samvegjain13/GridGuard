@@ -107,10 +107,10 @@ export default function EnterpriseForecast() {
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Exogenous Inputs</span>
           <div style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 6 }}>
-            Weather & Shift Schedule
+            Live Weather
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--signal)', marginTop: 4, display: 'block' }}>
-            Simulated ambient temperature
+            Real ambient temperature via open-meteo
           </span>
         </div>
       </motion.div>

@@ -58,7 +58,7 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 | **ENT — Floors & Zones analytics** | ✅ |
 | **ENT — Equipment Load** | ✅ |
 | **ENT — Interactive drill-down** (breadcrumb + back + live telemetry at each level) | ✅ |
-| **ENT — Demand Forecasting (SARIMAX)** | ✅ fixed this session (was silently falling back to baseline) |
+| **ENT — Demand Forecasting (SARIMAX)** | ✅ **weather-aware**: open-meteo geocoding + daily mean temperature as SARIMAX exogenous regressor (history for training, forecast temps for the horizon); graceful temperature-free fallback; fitted artifacts persisted via joblib to `data/ml_models/` with `ml_model_meta` tracking (`GET /api/forecast/consumption` → forecast_type "· weather-aware") |
 | **ENT — Energy Benchmarking (EUI)** | ✅ |
 | **ENT — Facility Anomalies** | ✅ (shared with Leak Detective page) |
 | **ENT — Reports** | ✅ (static-ish content — roadmap: generate from real aggregates) |
@@ -91,7 +91,7 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 ## 6. Known issues / tech debt
 
 - `Meter` SQLAlchemy relationships emit overlap SAWarnings (appliance/floor/room/building) — harmless but should get `overlaps=` or `viewonly=True`.
-- Bundle ~1.18 MB — add route-level code splitting.
+- Bundle main chunk 523 KB (was 1.5 MB) — route-level code splitting done; SeeHowPage (Three.js) loads on demand as its own 987 KB chunk.
 - Enterprise Reports content is largely static — generate from real aggregates.
 - Enterprise seed fallback (client-side in EnterpriseFlowMap) duplicates backend hierarchy — acceptable for demo, note it.
 - `/v1/models` 404 spam in logs is from the OpenCode proxy health-check — ignore.
@@ -105,10 +105,8 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 
 ## 8. Roadmap (remaining, in proposed order)
 
-1. **Organization Energy Score**: composite 0–100 per building (EUI + peak + anomaly count), normalized by area/occupancy.
-2. **Appliance Health Intelligence**: gradual-drift detection (rolling baseline slope) on Leak Detective.
+1. Real dataset importers (UCI/UK-DALE/BDG2) — interface stubs already in `backend/importers/`.
+2. **Appliance Health Intelligence**: extend drift detection with alert generation (currently passive reporting on the Appliance History page).
 3. **Energy Fingerprint**: per-customer learned baselines replacing generic thresholds.
-4. Real dataset importers (UCI/UK-DALE/BDG2) + open-meteo weather as forecast exogenous input.
-5. Model persistence to `data/ml_models/` + `ml_model_meta` tracking + walk-forward evaluation.
-6. Route-level code splitting; Enterprise Reports from real aggregates.
-7. Backend alert strings (LiveEventStream-style messages) still partially technical — plain-language the seed alert texts.
+4. Enterprise Reports from real aggregates.
+5. Walk-forward forecast evaluation (rolling-origin backtest) replacing the single-holdout synthetic check.

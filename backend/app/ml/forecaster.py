@@ -22,7 +22,13 @@ class ConsumptionForecaster:
     )
 
     @staticmethod
-    def forecast(daily_totals: List[Dict[str, Any]], forecast_days: int = 7) -> Dict[str, Any]:
+    def forecast(
+        daily_totals: List[Dict[str, Any]],
+        forecast_days: int = 7,
+        temp_history: List[float] | None = None,
+        temp_future: List[float] | None = None,
+        artifact_path: str | None = None,
+    ) -> Dict[str, Any]:
         num_days = len(daily_totals)
         now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -50,18 +56,53 @@ class ConsumptionForecaster:
         # rejects tz-aware / frequency-less datetime indexes on some versions.
         series = pd.Series(df["energy_kwh"].astype(float).values)
 
+        # Optional exogenous regressor: daily mean temperature (open-meteo).
+        exog_full = None
+        exog_future = None
+        weather_info = None
+        if temp_history and temp_future:
+            try:
+                hist = np.array(temp_history, dtype=float)
+                fut = np.array(temp_future, dtype=float)
+                # Align: use the LAST len(series) history values (pad if short)
+                if len(hist) >= len(series):
+                    hist = hist[-len(series):]
+                else:
+                    pad = np.full(len(series) - len(hist), float(np.mean(hist)) if len(hist) else 25.0)
+                    hist = np.concatenate([pad, hist])
+                if len(fut) >= forecast_days:
+                    fut = fut[:forecast_days]
+                else:
+                    pad = np.full(forecast_days - len(fut), float(np.mean(fut)) if len(fut) else 25.0)
+                    fut = np.concatenate([fut, pad])
+                exog_full = hist.reshape(-1, 1)
+                exog_future = fut.reshape(-1, 1)
+                weather_info = {
+                    "enabled": True,
+                    "source": "open-meteo",
+                    "regressor": "daily mean temperature",
+                    "history_days_used": int(len(hist)),
+                    "forecast_days_used": int(len(fut)),
+                }
+            except Exception as exc:
+                logger.warning("Weather exog prep failed (%s); continuing temperature-free.", exc)
+                exog_full = exog_future = None
+                weather_info = {"enabled": False, "reason": str(exc)[:80]}
+
         if num_days >= 60:
             try:
                 # Hold out last 7 days for synthetic evaluation metrics
                 train_s = series.iloc[:-7]
                 test_s = series.iloc[-7:]
+                exog_train = exog_full[: len(train_s)] if exog_full is not None else None
+                exog_test = exog_full[len(train_s):] if exog_full is not None else None
 
                 model_eval = SARIMAX(
-                    train_s, order=(1, 1, 1), seasonal_order=(1, 0, 1, 7),
+                    train_s, exog=exog_train, order=(1, 1, 1), seasonal_order=(1, 0, 1, 7),
                     enforce_stationarity=False, enforce_invertibility=False
                 )
                 fit_eval = model_eval.fit(disp=False)
-                pred_eval = fit_eval.forecast(steps=len(test_s))
+                pred_eval = fit_eval.forecast(steps=len(test_s), exog=exog_test)
 
                 mae = float(np.mean(np.abs(test_s.values - pred_eval.values)))
                 rmse = float(np.sqrt(np.mean((test_s.values - pred_eval.values) ** 2)))
@@ -74,13 +115,13 @@ class ConsumptionForecaster:
                 else:
                     mape = None
 
-                # Fit on full 90-day series for future forecast
+                # Fit on full series (with temperature exog when available) for the future forecast
                 full_model = SARIMAX(
-                    series, order=(1, 1, 1), seasonal_order=(1, 0, 1, 7),
+                    series, exog=exog_full, order=(1, 1, 1), seasonal_order=(1, 0, 1, 7),
                     enforce_stationarity=False, enforce_invertibility=False
                 )
                 full_fit = full_model.fit(disp=False)
-                forecast_res = full_fit.get_forecast(steps=forecast_days)
+                forecast_res = full_fit.get_forecast(steps=forecast_days, exog=exog_future)
                 mean_pred = forecast_res.predicted_mean
                 conf_int = forecast_res.conf_int(alpha=0.05)
 
@@ -97,24 +138,30 @@ class ConsumptionForecaster:
                         "upper_bound_kwh": round(high, 2),
                     })
 
-                return {
-                    "forecast_type": "ML Forecast (SARIMAX)",
-                    "points": points,
-                    "model_info": {
-                        "model_name": "sarimax_daily_consumption",
-                        "model_version": "1.0.0",
-                        "status": "ready",
-                        "trained_on": "simulated_data",
-                        "training_rows": num_days,
-                        "trained_at": now_iso,
-                        "eval_metrics": {
-                            "mae_kwh": round(mae, 2),
-                            "rmse_kwh": round(rmse, 2),
-                            "mape_percent": round(mape, 1),
-                            "_disclaimer": ConsumptionForecaster.SYNTHETIC_DISCLAIMER,
-                        },
-                        "disclaimer": ConsumptionForecaster.SYNTHETIC_DISCLAIMER,
+                info = {
+                    "model_name": "sarimax_daily_consumption",
+                    "model_version": "1.1.0",
+                    "status": "ready",
+                    "trained_on": "simulated_data",
+                    "training_rows": num_days,
+                    "trained_at": now_iso,
+                    "eval_metrics": {
+                        "mae_kwh": round(mae, 2),
+                        "rmse_kwh": round(rmse, 2),
+                        "mape_percent": round(mape, 1) if mape is not None else None,
+                        "_disclaimer": ConsumptionForecaster.SYNTHETIC_DISCLAIMER,
                     },
+                    "disclaimer": ConsumptionForecaster.SYNTHETIC_DISCLAIMER,
+                }
+                if weather_info:
+                    info["weather"] = weather_info
+                if artifact_path:
+                    info["artifact"] = artifact_path
+
+                return {
+                    "forecast_type": "ML Forecast (SARIMAX)" + (" · weather-aware" if exog_full is not None else ""),
+                    "points": points,
+                    "model_info": info,
                 }
             except Exception as exc:
                 logger.warning("SARIMAX failed (%s); falling back to Baseline Projection.", exc)
