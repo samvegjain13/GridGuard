@@ -99,10 +99,7 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 - Enterprise seed fallback (client-side in EnterpriseFlowMap) duplicates backend hierarchy — acceptable for demo, note it.
 - `/v1/models` 404 spam in logs is from the OpenCode proxy health-check — ignore.
 - **Enterprise org runs on gappy synthetic history** (~2.5k rows per meter, seeded sparsely) → its SARIMAX forecast quality is poor (honest `mape ~440%` + some 0-kWh prediction days; disclaimers in place). Fix = BDG2 commercial import (roadmap #1) or denser enterprise seed.
-- **PARKED, uncommitted files in working tree** (from a data-layer idea paused mid-build when the dataset direction was chosen — do NOT commit without user approval; decide: keep as ML-speed groundwork or delete):
-  - `backend/app/models/reading_daily.py` (+ export in `app/models/__init__.py`)
-  - `backend/app/services/reading_rollup.py`
-  - Idea: materialized one-row-per-meter-per-day table as the ML training dataset table. If kept, backfill from the real imported history and point forecaster/analytics at it.
+- ~~PARKED files~~ **RESOLVED (2026-12-03)**: the parked `reading_daily.py` + `reading_rollup.py` idea (materialized one-row-per-meter-per-day ML table) was deleted with user approval — nothing referenced it. If ML queries ever get slow on the real history, the idea can be rebuilt from scratch.
 
 ## 7. Data provenance — real dataset pipeline (added this session)
 
@@ -142,7 +139,7 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 ## 9. Roadmap (remaining, in proposed order)
 
 1. **BDG2 commercial import for Enterprise org** (`importers/stubs.py` has `BDG2Importer`) — real commercial-building meter data (Building Data Genome 2: 1,636 real buildings, hourly). Fixes the gappy-enterprise-forecast issue honestly instead of scaling residential data.
-2. Decide the parked `reading_daily` + rollup files (§6): commit as ML groundwork (backfill from real history, point forecaster at it) or delete.
+2. ~~Decide the parked `reading_daily` + rollup files (§6)~~ **DONE (2026-12-03)**: deleted (user decision, nothing referenced them).
 3. Walk-forward forecast evaluation (rolling-origin backtest) — now meaningful on real data; replace the synthetic-holdout metrics for household meters.
 4. SARIMAX ConvergenceWarning: suppress or tune optimizer (maxiter) for cleaner logs.
 5. UK-DALE importer (second real household, appliance-level) — optional, strengthens appliance-tier realism.
@@ -151,7 +148,8 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 ## 10. Session state (for the next session)
 
 - **Branch**: `feature/energy-score-weather` — commits today: Energy Score, Appliance Health + 30s, weather-aware ML + persistence, live Reports, docs, **Energy Fingerprint (e6ef830)**, then the dataset-import commit (this session). `master` untouched at stable baseline (5199697).
-- **Servers**: backend uvicorn running in background on 127.0.0.1:8000 (PID 25580 at time of writing; restart with `cd backend; python -m uvicorn app.main:app --port 8000`); frontend `npm run dev` on 5173 (restart if Vite serves stale code — known D:-drive watcher issue).
+- **Servers at handoff**: BOTH down (frontend Vite exited first, then backend uvicorn — session was wrapping up). In the new session start both fresh: `cd backend; python -m uvicorn app.main:app --port 8000` and `cd frontend; npm run dev` (Vite proxies /api → 8000). A transient `SeeHowPage is not defined` error in the Vite log was mid-edit HMR churn — a browser refresh clears it.
+- **User edits in progress (do not touch)**: after the dataset-import commit, the user was editing frontend files — `BasicDashboard.tsx`, `ProDashboard.tsx`, `EnterpriseDashboard.tsx`, `EnergyFlowMap.tsx`, `DailyEnergyStory.tsx`, `LiveEventStream.tsx`, `DashboardLayout.tsx`, `index.css` and more (uncommitted). Treat as user work: don't overwrite, don't include in commits unless the user asks.
 - **Uncommitted at handoff**: `backend/importers/uci.py`, `backend/importers/calibrate.py`, `backend/app/simulator/calibration_uci.py`, `backend/app/simulator/engine.py` (calibrated base loads), `backend/app/simulator/profiles/indian_household.yaml` (fridge + provenance), this file — commit together as the dataset-import change. The §6 "parked" files (`reading_daily.py`, `reading_rollup.py`, `models/__init__.py` export) stay OUT of that commit until decided.
 - **Dataset files on disk** (gitignored): `backend/data/uci/household_power_consumption.{zip,txt}` (~150 MB) — auto-downloads if deleted.
 - **Plain-language + labeling rules still apply**: no jargon in UI copy; simulated data always labeled; never re-save UTF-8 with PowerShell 5.1.
