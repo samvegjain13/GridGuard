@@ -1,0 +1,71 @@
+---
+# Appliance profiles for the UK-DALE House 1 replay (Pro org).
+# These appliances replace the previous Indian-appliance set; the simulator
+# uses these patterns for the live 30-second continuation after the real
+# UK-DALE history ends. Rated powers on each appliance are calibrated by
+# importers/ukdale.py so the live levels match the real channel averages.
+appliances:
+  washing_machine:
+    display_name: "Washing Machine"
+    category: appliance
+    rated_power_w: 500
+    base_load_w: 15
+    always_on: false
+    max_continuous_minutes: 150
+    occupancy_correlated: true
+    patterns:
+      - hours: [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+        multiplier: 0.45
+        noise_std: 120
+
+  dishwasher:
+    display_name: "Dishwasher"
+    category: kitchen
+    rated_power_w: 450
+    base_load_w: 10
+    always_on: false
+    max_continuous_minutes: 180
+    occupancy_correlated: true
+    patterns:
+      - hours: [10, 11, 12, 13, 18, 19, 20, 21, 22]
+        multiplier: 0.5
+        noise_std: 100
+
+  tv:
+    display_name: "Television & Media Console"
+    category: electronics
+    rated_power_w: 120
+    base_load_w: 45
+    always_on: false
+    max_continuous_minutes: 300
+    occupancy_correlated: true
+    patterns:
+      - hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+        multiplier: 0.55
+        noise_std: 25
+
+  kettle:
+    display_name: "Electric Kettle"
+    category: kitchen
+    rated_power_w: 2200
+    base_load_w: 2
+    always_on: false
+    max_continuous_minutes: 10
+    occupancy_correlated: true
+    patterns:
+      - hours: [6, 7, 8, 9, 15, 16, 17, 18, 19, 20, 21]
+        multiplier: 0.12
+        noise_std: 80
+
+  microwave:
+    display_name: "Microwave Oven"
+    category: kitchen
+    rated_power_w: 900
+    base_load_w: 3
+    always_on: false
+    max_continuous_minutes: 20
+    occupancy_correlated: true
+    patterns:
+      - hours: [6, 7, 8, 9, 11, 12, 13, 17, 18, 19, 20]
+        multiplier: 0.1
+        noise_std: 60

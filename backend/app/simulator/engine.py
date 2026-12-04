@@ -398,7 +398,14 @@ class SimulatorEngine:
                             # Unmonitored room base load. Calibrated to the real
                             # UCI residual (whole home minus sub-circuits averages
                             # 559 W across the house) instead of an invented 15-45 W.
-                            meter_power[m.id] = round(child_sum + float(self.rng.uniform(100.0, 200.0)), 2)
+                            # Per-meter override: dataset importers (UK-DALE replay)
+                            # know the real residual per room and set
+                            # sim_config.base_load_w explicitly.
+                            base_cfg = (m.sim_config or {}).get("base_load_w")
+                            if base_cfg is not None:
+                                meter_power[m.id] = round(child_sum + float(base_cfg), 2)
+                            else:
+                                meter_power[m.id] = round(child_sum + float(self.rng.uniform(100.0, 200.0)), 2)
 
                     # Step C: Floor meters = sum(child room meters)
                     for m in meters:
@@ -408,7 +415,14 @@ class SimulatorEngine:
                                 for c in meters
                                 if c.parent_meter_id == m.id
                             )
-                            meter_power[m.id] = round(child_sum + float(self.rng.uniform(20.0, 60.0)), 2)
+                            # Per-meter override (see Step B): imported meters
+                            # may pin their common load to 0 so the bottom-up
+                            # sum stays exact.
+                            base_cfg = (m.sim_config or {}).get("base_load_w")
+                            if base_cfg is not None:
+                                meter_power[m.id] = round(child_sum + float(base_cfg), 2)
+                            else:
+                                meter_power[m.id] = round(child_sum + float(self.rng.uniform(20.0, 60.0)), 2)
 
                     # Step D: Main building meters = sum(child floor meters) + common load (or standalone household base)
                     for m in meters:
@@ -428,7 +442,14 @@ class SimulatorEngine:
                                 if override and now < override["expires_at"]:
                                     base *= override["multiplier"]
                                 child_sum = base + float(self.rng.normal(0, max(40.0, base * 0.3)))
-                            meter_power[m.id] = round(max(10.0, child_sum + float(self.rng.uniform(10.0, 30.0))), 2)
+                            # Per-meter override for the grid/common load on top
+                            # of the children (dataset replay meters pin it so
+                            # the bottom-up sum stays exact).
+                            common_cfg = (m.sim_config or {}).get("common_load_w")
+                            if common_cfg is not None:
+                                meter_power[m.id] = round(max(0.0, child_sum + float(common_cfg)), 2)
+                            else:
+                                meter_power[m.id] = round(max(10.0, child_sum + float(self.rng.uniform(10.0, 30.0))), 2)
 
                     # 3. Push to ring buffer, broadcast live WS/SSE, and route to AggregationWindowCursor
                     tick_payloads = []

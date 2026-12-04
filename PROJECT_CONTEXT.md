@@ -68,7 +68,7 @@ React 19 + TS + Vite + motion + Recharts frontend ("Voltage & Ink" design system
 | **ENT — Team & Access** | ✅ |
 | **ENT — Organization Energy Score (area/occupancy-normalized)** | ✅ (added: composite 0-100 per building = EUI efficiency (50) + stability from open alerts (25) + load factor (25); ranked cards with component bars, best/weakest + biggest-lever callouts; `GET /api/insights/energy-score`; `/dashboard/energy-score`) |
 | **Energy Fingerprint (self-baseline learning)** | ✅ (added: 28-day 24-hour fingerprint per meter — avg + std per hour; scored day vs fingerprint with z-scores, flagged unusual hours (|z|>2), delta% over elapsed hours; `GET /api/insights/fingerprint?meter_id=&days_ago=` (PRO); Hourly Usage page shows the fingerprint line over bars, unusual hours in red, "vs your fingerprint" delta tile. **Now learns from REAL data**: Pro main meter fingerprint is built from the imported UCI history (29+ days observed) |
-| **Real dataset importers (UCI / UK-DALE / BDG2)** | ✅ **UCI + BDG2 live** (`importers/uci.py`: real household minute-level data into Basic + Pro MAIN meters; `importers/bdg2.py`: real commercial hourly data into the 3 Enterprise mains — see §7. UK-DALE remains a stub) |
+| **Real dataset importers (UCI / UK-DALE / BDG2)** | ✅ **UCI + BDG2 + UK-DALE live** (`importers/uci.py`: real household minute data into Basic + Pro MAIN; `importers/bdg2.py`: real commercial hourly data into the 3 Enterprise mains; `importers/ukdale.py`: real appliance-level data — mains + 7 appliances from the same UK house — into the Pro org, with renamed appliances and residual-split rooms). See §7 |
 | **Appliance Health Intelligence (gradual drift)** | ✅ (added: 28-day linear trend per appliance meter; health labels healthy / watch / drifting up / drifting down / improving with % per week, monthly impact estimate and per-category hypotheses; `GET /api/insights/appliance-health` (PRO); integrated into Appliance History — health dots in the picker + health block per appliance) |
 | **Budget Guardian (budget vs predicted bill + risk)** | ✅ (added this session; `budget_settings` table, GET/PUT `/api/insights/budget`) |
 | **Ghost Consumption as first-class alerts** | ✅ (added this session: live rule engine `ghost_detector.py` — sensor heartbeat freshness, 15-min minimum vacancy, always-on exclusions, 40 W threshold; `GET /api/insights/ghost`; ghost card on Pro Overview + Occupancy page; alerts in feed with plain "Ghost power" labels; deterministic demo: `POST /api/simulator/ghost-demo` (admin) + engine `force_state` sensor override) |
@@ -149,6 +149,32 @@ BDG2 has no "Data Center" primary usage — a 24/7 laboratory building is the cl
 - The synthetic sub-meters (2 floor + 2 room + 2 appliance per building) become a fixed-proportion **illustrative split** of the real main's hourly energy (40% per appliance + 5% room base + 5% floor common — sums exactly to the main; conservation verified: 72,810 kWh main = 36,405 + 36,405 floors over 7d).
 - Appliance `rated_power_w` calibrated per building (e.g. VRV HVAC → 501 kW, Server Rack → 487 kW) so the LIVE bottom-up simulator continues at the real building's magnitude — verified live: Data Center 856.6 kW vs 856.2 kW real average.
 
+### 7.3 Appliances — UK-DALE House 1 (added 2026-12-05)
+
+**Source**: UK-DALE (UK Domestic Appliance-Level Electricity), House 1, April 2017 release (CC BY 4.0), DOI 10.5286/UKERC.EDC.000004, hosted by the UKERC EDC (CEDA). House 1: 4.3 years of 6-second readings — mains (channel 1) + ~50 appliance channels.
+
+**What the Pro org now runs on**: real data from ONE real UK house, so mains and appliances are internally consistent:
+
+| Pro meter | Real channel | Real 90-day average |
+|---|---|---|
+| Villa Main Meter | ch 1 (aggregate) | 428.8 W (~10.3 kWh/day) |
+| Washing Machine CT | ch 5 | 37.0 W |
+| Dishwasher CT | ch 6 | 16.5 W |
+| TV CT | ch 7 | 12.3 W |
+| Kettle CT | ch 10 | 21.5 W |
+| Refrigerator CT | ch 12 | 41.1 W |
+| Microwave CT | ch 13 | 18.2 W |
+| Router CT | ch 18 | 6.0 W |
+
+- The Pro appliances were **renamed** to the real appliances they represent (the previous Indian-appliance labels would have been dishonest).
+- Minute-level rows (60s mean of the 6s samples), whole-day shift (+4351d), 1,553,464 rows across 12 meters. Channel tails fetched via HTTP Range (~24 MB/channel; full files are ~100 MB each).
+- Floor + room meters = **illustrative residual split**: residual = real main − real appliance sum (≈ 276 W), distributed Kitchen 40% / Master 30% / Living 30% via per-room `sim_config.base_load_w` (a new engine capability — the simulator reads per-meter base-load overrides, so the bottom-up live sum stays exact at every level; floor/main common loads pinned to 0).
+- Live-seam calibration: appliance rated powers set to true channel averages (k=1 — no inflation), e.g. Kettle 430 W rated × 0.05 avg-multiplier = 21.5 W live avg.
+- Meter hierarchy fully re-pointed (room_id/floor_id/parent_meter_id) so rooms hold their real appliances: Kitchen 4, Living 2, Master Bedroom 1 (UK flats commonly house washing machines in bedrooms).
+- Verified: conservation exact (rooms sum = floor = main), live main ≈ 425-530 W vs real 425 W avg, appliance history shows real per-appliance curves (Kettle 12 kWh/30d, highest day 0.9 kWh).
+
+**Importer gotchas fixed en route**: (a) SQLite stores datetimes as second-precision strings while bound params carry microseconds — exact-boundary rows survive range deletes; importers now widen the delete window ±2 min AND use INSERT OR REPLACE. (b) Range-tail downloads need the first partial line dropped.
+
 **Known caveat** (updated 2026-12-03): forecast metrics come from a rolling-origin backtest over 2 years of the meter's own history (up to 8 folds × 7-day horizons at earlier origins) — Tower A 30.9% / Tower B 38.1% / Data Center 5.5% MAPE, each with a worst-fold figure and a stable/moderate/volatile reliability grade. Candidate models compete on identical folds: quantile gradient boosting (lags + rolling means + calendar + temperature, recursive multi-step) vs SARIMAX (order + exog variant by holdout MAE) vs the seasonal-profile ensemble; conformal CI scaling makes the 95% band honest (empirical coverage now ~94.6% for the offices vs a nominal 95%). The IsolationForest anomaly detector uses temporal features (cyclical hour + day-of-week + deviation-from-hour-norm) and is **backtested against injected faults** (`tests/test_anomaly_backtest.py`): precision 0.91, recall 0.86, sensitivity floor ~+50% load changes. Honest limits: Tower B's real load has regime changes (a ~2.5× ramp within days) that no univariate model can foresee — its volatility is a property of the building, not a bug.
 
 ## 8. Verification log (this session — 2026-12-03)
@@ -169,12 +195,12 @@ BDG2 has no "Data Center" primary usage — a 24/7 laboratory building is the cl
 2. ~~Decide the parked `reading_daily` + rollup files (§6)~~ **DONE (2026-12-03)**: deleted (user decision, nothing referenced them).
 3. ~~Walk-forward forecast evaluation~~ **DONE (2026-12-03)**: rolling-origin backtest (3 folds × 7-day horizons at earlier origins, cached per series) now drives the reported metrics; SARIMAX order selected by holdout MAE from a candidate grid; temperature regressor earned via selection (real replayed site weather for BDG2 meters via `data/weather_replay/*.json` sidecars, open-meteo otherwise; forecast temps from site climatology); partial-day guard prevents today's incomplete total from poisoning training.
 4. ~~SARIMAX ConvergenceWarning~~ **DONE (2026-12-03)**: all fits run with `maxiter=200` inside a warnings-suppression guard — clean logs.
-5. UK-DALE importer (second real household, appliance-level) — optional, strengthens appliance-tier realism.
+5. ~~UK-DALE importer~~ **DONE (2026-12-05)**: real appliance-level data (mains + 7 appliances from UK-DALE House 1) into the Pro org via `importers/ukdale.py` — see §7.3.
 6. When user says today's work is done: open PR `feature/energy-score-weather` → `master` and merge.
 
 ## 10. Session state (for the next session)
 
-- **Branch**: `feature/energy-score-weather`. This session's commits: `f9410ab` (live-feed data isolation + honest dashboards), `8025300` (BDG2 commercial import), `a1aa948` (honest holdout metrics), `689a095` (rolling-origin backtest + replay weather), `2bd92b6` (2-year history + seasonal ensemble + conformal bands + backtested anomalies), `25f2fac` (GBM candidate wins both offices + scaled-coverage reporting). `master` untouched at stable baseline (5199697).
+- **Branch**: `feature/uk-dale-import` (created 2026-12-05 from the merged master). Previous branch `feature/energy-score-weather` was merged into master via PR #1 and pushed. This branch's commits: UK-DALE appliance-level import (see §7.3) + engine per-meter base-load overrides.
 - **⚠️ Concurrent session observed (2026-12-03 18:20)**: another AI session committed `7e9a442`/`11fd8ad` ("handoff note — user edits in progress, don't touch") mid-session, labeling this session's edits as user work. It was NOT the user's edits — it was this session's own work. If a second agent session is running against this repo, close it before continuing to avoid write collisions.
 - **Servers**: backend uvicorn on 127.0.0.1:8000 (health route is `/health`, not `/api/health`); frontend Vite on 5173 — start detached (`Start-Process cmd "/c npm run dev"` in frontend/) because tool-background timeouts kill foreground-spawned dev servers.
 - **Datasets on disk** (gitignored): `backend/data/uci/` (household), `backend/data/bdg2/` (commercial + `weather.csv` + scoring helpers), `backend/data/weather_replay/{meter_id}.json` (real site temps aligned to the demo calendar, written by the BDG2 importer, read by the forecast router).

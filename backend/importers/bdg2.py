@@ -306,14 +306,20 @@ class BDG2Importer(BaseDatasetImporter):
 
                 # 1. Replace main + sub history in the window (keep the recent
                 #    live-simulator rows between history_end and now).
+                #    Widen by 2 minutes on each side: SQLite stores datetimes
+                #    as second-precision strings while bound params carry
+                #    microseconds — an exact-boundary row would otherwise
+                #    survive the range comparison and collide below.
                 all_meter_ids = [t["main"].id] + [m.id for m in t["subs"]]
                 deleted = 0
+                del_lo = db_start - timedelta(minutes=2)
+                del_hi = history_end + timedelta(minutes=2)
                 for mid in all_meter_ids:
                     res = await db.execute(
                         delete(PowerReading).where(
                             PowerReading.meter_id == mid,
-                            PowerReading.recorded_at >= db_start,
-                            PowerReading.recorded_at < history_end,
+                            PowerReading.recorded_at >= del_lo,
+                            PowerReading.recorded_at < del_hi,
                         )
                     )
                     deleted += res.rowcount or 0

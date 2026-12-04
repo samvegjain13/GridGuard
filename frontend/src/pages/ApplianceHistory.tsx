@@ -208,7 +208,7 @@ export default function ApplianceHistory() {
               </div>
               <div className="panel-inset" style={{ padding: '0.75rem 0.9rem' }}>
                 <span className="micro-label">Average / day</span>
-                <AnimatedNumber value={Number(avgDay.toFixed(2))} suffix=" kWh" className="mono-data" style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginTop: 3 }} />
+                <AnimatedNumber value={Number(avgDay.toFixed(2))} decimals={2} suffix=" kWh" className="mono-data" style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--text-primary)', display: 'block', marginTop: 3 }} />
               </div>
               <div className="panel-inset" style={{ padding: '0.75rem 0.9rem' }}>
                 <span className="micro-label">Highest day</span>
