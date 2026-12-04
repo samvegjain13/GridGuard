@@ -6,6 +6,7 @@ import api from '../api/client';
 import PageHeader from '../components/ui/PageHeader';
 import { itemVariants } from '../components/ui/PageTransition';
 import { useChartTokens } from '../hooks/useChartTokens';
+import HourlyForecastPanel from '../components/HourlyForecastPanel';
 
 function ForecastTooltip({ active, payload, label }: any) {
   if (!active || !payload || payload.length === 0) return null;
@@ -29,6 +30,7 @@ export default function EnterpriseForecast() {
   const chartTokens = useChartTokens();
   const [forecast, setForecast] = useState<any>(null);
   const [meterId, setMeterId] = useState<string | null>(null);
+  const [tab, setTab] = useState<'daily' | 'hourly'>('daily');
 
   useEffect(() => {
     api.get('/meters').then((r) => {
@@ -70,6 +72,37 @@ export default function EnterpriseForecast() {
         }
       />
 
+      {/* Horizon tabs */}
+      <div style={{ display: 'flex', gap: '0.3rem', background: 'var(--bg-inset)', padding: '0.25rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)', marginBottom: '1.4rem', width: 'fit-content' }}>
+        {([
+          { key: 'daily', label: '7-Day Energy' },
+          { key: 'hourly', label: 'Hourly & Peak' },
+        ] as const).map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setTab(t.key)}
+            className="btn-ghost"
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: '0.6875rem',
+              fontWeight: tab === t.key ? 600 : 500,
+              letterSpacing: '0.04em',
+              padding: '0.35rem 0.9rem',
+              borderRadius: 'var(--radius-sm)',
+              background: tab === t.key ? 'var(--bg-surface)' : 'transparent',
+              color: tab === t.key ? 'var(--brand-primary)' : 'var(--text-secondary)',
+              border: tab === t.key ? '1px solid var(--border-muted)' : '1px solid transparent',
+              cursor: 'pointer',
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'hourly' && <HourlyForecastPanel meterId={meterId} />}
+
+      {tab === 'daily' && (<>
       {/* Model Parameter Summary Strip */}
       <motion.div variants={itemVariants} style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
@@ -194,6 +227,7 @@ export default function EnterpriseForecast() {
           )}
         </div>
       </motion.div>
+      </>)}
     </div>
   );
 }

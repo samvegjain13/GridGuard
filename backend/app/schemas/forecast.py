@@ -34,6 +34,28 @@ class ForecastResponse(BaseSimulatedResponse):
     model_info: ModelInfo
 
 
+class HourlyPoint(BaseModel):
+    hour_start: str
+    predicted_kwh: float
+    lower_bound_kwh: float
+    upper_bound_kwh: float
+
+
+class HourlyPeak(BaseModel):
+    hour_start: str
+    predicted_kwh: float
+    predicted_w: float
+
+
+class HourlyForecastResponse(BaseSimulatedResponse):
+    meter_id: str
+    horizon_hours: int
+    forecast_type: str
+    points: List[HourlyPoint]
+    peak: HourlyPeak
+    model_info: ModelInfo
+
+
 class ModelStatusResponse(BaseSimulatedResponse):
     model_name: str
     model_version: str
