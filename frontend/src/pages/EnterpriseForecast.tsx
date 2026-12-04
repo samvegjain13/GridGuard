@@ -51,6 +51,8 @@ export default function EnterpriseForecast() {
   const points = forecast?.points || [];
   const metrics = forecast?.model_info?.eval_metrics || {};
   const mape = typeof metrics.mape_percent === 'number' ? metrics.mape_percent : null;
+  const wape = typeof metrics.wape_percent === 'number' ? metrics.wape_percent : null;
+  const regimeChange = metrics.regime_change || {};
   const peakPoint = points.length > 0
     ? points.reduce((best: any, p: any) => ((p.predicted_kwh ?? 0) > (best.predicted_kwh ?? 0) ? p : best), points[0])
     : null;
@@ -71,6 +73,21 @@ export default function EnterpriseForecast() {
           </>
         }
       />
+
+      {/* Regime-change notice — plain language, shown when the backtest
+          detected a level shift and forecasts use the newer pattern */}
+      {regimeChange.detected && regimeChange.change_date && (
+        <div style={{
+          background: 'var(--accent-amber-subtle)', border: '1px solid var(--accent-amber)',
+          borderRadius: 'var(--radius-md)', padding: '0.8rem 1rem', marginBottom: '1.2rem',
+          display: 'flex', alignItems: 'center', gap: '0.6rem',
+        }}>
+          <span style={{ fontSize: '0.78125rem', color: 'var(--text-primary)' }}>
+            This building's usage pattern changed on <strong>{regimeChange.change_date}</strong>, so
+            forecasts are based on the newer pattern.
+          </span>
+        </div>
+      )}
 
       {/* Horizon tabs */}
       <div style={{ display: 'flex', gap: '0.3rem', background: 'var(--bg-inset)', padding: '0.25rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)', marginBottom: '1.4rem', width: 'fit-content' }}>
@@ -130,14 +147,19 @@ export default function EnterpriseForecast() {
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
-          <span className="metric-label">Predictive Accuracy (MAPE)</span>
+          <span className="metric-label">Predictive Accuracy (WAPE)</span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--brand-primary)', marginTop: 6 }}>
-            {mape !== null && mape < 100 ? `${mape.toFixed(1)}%` : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+            {wape !== null && wape < 100 ? `${wape.toFixed(1)}%` : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
               {forecast?.model_info?.eval_metrics?.backtest_folds
                 ? `${forecast.model_info.eval_metrics.backtest_folds}-fold backtest`
                 : 'holdout'}
             </span>
           </div>
+          {mape !== null && mape < 100 && (
+            <span style={{ fontSize: '0.71875rem', color: 'var(--text-tertiary)', marginTop: 2, display: 'block' }}>
+              MAPE {mape.toFixed(1)}% (per-day errors can look larger on quiet days)
+            </span>
+          )}
           {(() => {
             const em = forecast?.model_info?.eval_metrics || {};
             const rel = em.reliability;
@@ -146,10 +168,11 @@ export default function EnterpriseForecast() {
             }
             const tone = rel === 'stable' ? 'var(--accent-emerald)' : rel === 'moderate' ? 'var(--accent-amber)' : 'var(--accent-rose)';
             const cov = em.ci_coverage_pct != null ? ` · band covers ${em.ci_coverage_pct}% in backtest` : '';
+            const worstMetric = em.worst_fold_wape_percent != null ? em.worst_fold_wape_percent : em.worst_fold_mape_percent;
             return (
               <span style={{ fontSize: '0.71875rem', marginTop: 4, display: 'block' }}>
                 <span style={{ color: tone, fontWeight: 600, textTransform: 'capitalize' }}>{rel}</span>
-                <span style={{ color: 'var(--text-secondary)' }}> — worst week {em.worst_fold_mape_percent}% off{cov}</span>
+                <span style={{ color: 'var(--text-secondary)' }}> — worst week {worstMetric}% off{cov}</span>
               </span>
             );
           })()}

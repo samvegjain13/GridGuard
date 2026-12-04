@@ -57,6 +57,14 @@ def _gbm_feature_row(dates_full: list, work: np.ndarray, temps: np.ndarray | Non
         float(np.mean(work[t - 7:t])), float(np.mean(work[t - 14:t])),
         float(d.day_of_week), float(d.month), float(d.day),
     ]
+    # Regime ratio: recent 14-day level vs long-run level (causal trailing
+    # means). Lets the model express load steps — e.g. a building that
+    # ramped up or down partway through its history.
+    lo_n = min(t, 90)
+    long_mean = float(np.mean(work[t - lo_n:t])) if lo_n > 0 else 0.0
+    short_mean = float(np.mean(work[max(0, t - 14):t])) if t > 0 else 0.0
+    ratio = (short_mean / long_mean) if long_mean > 0 else 1.0
+    row.append(max(0.1, min(ratio, 5.0)))
     if temps is not None:
         row.append(float(temps[t]))
     return row
@@ -148,6 +156,91 @@ def _seasonal_profile_forecast(
     return np.asarray(preds), np.asarray(lows), np.asarray(highs)
 
 
+def _detect_regime_change(
+    dates: pd.Series,
+    values: np.ndarray,
+    scan_days: int = 180,
+    min_regime_days: int = 45,
+    min_magnitude_sd: float = 0.5,
+) -> dict | None:
+    """
+    CUSUM change-point detection on the trailing scan_days of the daily
+    series (pure numpy): standardize the window, take the cumulative sum of
+    deviations, and the change point is where |CUSUM| peaks - the split that
+    maximizes the mean difference between the two sides, wherever it falls
+    (not restricted to a fixed grid, so mid-month steps are found).
+
+    Accepted only when:
+    - the level shift is real: |mean_after - mean_before| >= min_magnitude_sd
+      x the window's standard deviation, AND
+    - the post-change segment is at least min_regime_days long (enough to
+      train on; shorter shifts are handled by the GBM's regime-ratio feature
+      instead).
+
+    Returns the most recent accepted shift (the current regime's start) or
+    None when the history is stable.
+    """
+    n = len(values)
+    if n < min_regime_days + 14:
+        return None
+    start = max(0, n - scan_days)
+    seg = values[start:]
+    m = len(seg)
+    if m < min_regime_days + 14:
+        return None
+    mu = float(np.mean(seg))
+    sd = float(np.std(seg))
+    if sd <= 0:
+        return None
+    z = (seg - mu) / sd
+    cusum = np.cumsum(z)
+    cp = int(np.argmax(np.abs(cusum)))  # 0-based split: change before cp+1
+    after_len = m - (cp + 1)
+    if cp < 14 or after_len < min_regime_days:
+        return None
+    before_mean = float(np.mean(seg[: cp + 1]))
+    after_mean = float(np.mean(seg[cp + 1:]))
+    if abs(after_mean - before_mean) < min_magnitude_sd * sd:
+        return None
+    ratio = (after_mean / before_mean) if before_mean > 0 else 0.0
+    idx = start + cp + 1
+    return {
+        "start_idx": int(idx),
+        "change_date": pd.Timestamp(dates.iloc[idx]).strftime("%Y-%m-%d"),
+        "before_mean_kwh": round(before_mean, 2),
+        "after_mean_kwh": round(after_mean, 2),
+        "ratio": round(ratio, 2),
+    }
+    start = max(0, n - scan_days)
+    seg = values[start:]
+    m = len(seg)
+    k = m // baseline_days
+    if k < 2:
+        return None
+    for b in range(k - 1, 0, -1):
+        after = seg[b * baseline_days: (b + 1) * baseline_days]
+        before = seg[(b - 1) * baseline_days: b * baseline_days]
+        m1, m0 = float(np.mean(after)), float(np.mean(before))
+        if m0 <= 0:
+            continue
+        se = float(np.sqrt(np.var(after) / len(after) + np.var(before) / len(before)))
+        if se <= 0:
+            continue
+        ratio = m1 / m0
+        if abs(m1 - m0) > 3 * se and (ratio >= min_ratio or ratio <= 1.0 / min_ratio):
+            regime_len = (k - b) * baseline_days
+            if regime_len < min_regime_days:
+                return None
+            return {
+                "start_idx": int(start + b * baseline_days),
+                "change_date": pd.Timestamp(dates.iloc[start + b * baseline_days]).strftime("%Y-%m-%d"),
+                "before_mean_kwh": round(m0, 2),
+                "after_mean_kwh": round(m1, 2),
+                "ratio": round(ratio, 2),
+            }
+    return None
+
+
 class ConsumptionForecaster:
     """
     Daily consumption forecaster with graceful fallback:
@@ -219,6 +312,27 @@ class ConsumptionForecaster:
         num_days = len(df)
         if num_days == 0:
             return _insufficient()
+        last_date = df["date"].iloc[-1]
+
+        # ---- Regime detection: a recent mean-shift (e.g. a building ramping
+        # up or down) makes older seasons stale. When a significant shift is
+        # found AND the new regime is long enough to train on (>= 60 days),
+        # candidates train on the post-change window and the rolling folds
+        # stay inside the regime. Otherwise the full history is kept and the
+        # GBM's regime-ratio feature expresses the shift instead.
+        regime = _detect_regime_change(df["date"], df["energy_kwh"].astype(float).values)
+        regime_start = 0
+        if regime and num_days - regime["start_idx"] >= 60:
+            regime_start = regime["start_idx"]
+            regime["used"] = True
+            df = df.iloc[regime_start:].reset_index(drop=True)
+            num_days = len(df)
+            if num_days == 0:
+                return _insufficient()
+        else:
+            regime = regime or {"detected": False, "start_idx": 0}
+            regime["used"] = False
+
         last_date = df["date"].iloc[-1]
         # Plain RangeIndex — SARIMAX does not need a DatetimeIndex and statsmodels
         # rejects tz-aware / frequency-less datetime indexes on some versions.
@@ -311,7 +425,7 @@ class ConsumptionForecaster:
                 origins = list(BACKTEST_FOLD_ORIGINS)
                 if num_days >= 400:
                     origins += SEASONAL_FOLD_ORIGINS
-                cache_key = ("v3", hash(tuple(np.round(series.values, 4))))
+                cache_key = ("v4", hash(tuple(np.round(series.values, 4))))
                 cached = ConsumptionForecaster._BACKTEST_CACHE.get(cache_key)
                 spec_fold_residuals: Dict[str, list] = {}
                 spec_fold_halfwidths: Dict[str, list] = {}
@@ -356,6 +470,10 @@ class ConsumptionForecaster:
                                     "origin_days_back": origin,
                                     "mae_kwh": round(float(np.mean(np.abs(err))), 2),
                                     "rmse_kwh": round(float(np.sqrt(np.mean(err ** 2))), 2),
+                                    "wape_percent": (
+                                        round(float(np.sum(np.abs(err)) / np.sum(test_k.values) * 100.0), 1)
+                                        if float(np.sum(test_k.values)) > 0 else None
+                                    ),
                                     "mape_percent": round(float(np.mean(np.abs(err[mask] / test_k.values[mask])) * 100.0), 1) if mask.any() else None,
                                     "ci_coverage_pct": round(float(100.0 * covered / len(test_k)), 1),
                                 })
@@ -404,6 +522,10 @@ class ConsumptionForecaster:
                                     "origin_days_back": origin,
                                     "mae_kwh": round(float(np.mean(np.abs(err))), 2),
                                     "rmse_kwh": round(float(np.sqrt(np.mean(err ** 2))), 2),
+                                    "wape_percent": (
+                                        round(float(np.sum(np.abs(err)) / np.sum(test_k.values) * 100.0), 1)
+                                        if float(np.sum(test_k.values)) > 0 else None
+                                    ),
                                     "mape_percent": round(float(np.mean(np.abs(err[mask] / test_k.values[mask])) * 100.0), 1) if mask.any() else None,
                                     "ci_coverage_pct": round(float(100.0 * covered / len(test_k)), 1),
                                 })
@@ -445,6 +567,10 @@ class ConsumptionForecaster:
                                 "origin_days_back": origin,
                                 "mae_kwh": round(float(np.mean(np.abs(err))), 2),
                                 "rmse_kwh": round(float(np.sqrt(np.mean(err ** 2))), 2),
+                                "wape_percent": (
+                                    round(float(np.sum(np.abs(err)) / np.sum(test_k.values) * 100.0), 1)
+                                    if float(np.sum(test_k.values)) > 0 else None
+                                ),
                                 "mape_percent": round(float(np.mean(np.abs(err[mask] / test_k.values[mask])) * 100.0), 1) if mask.any() else None,
                                 "ci_coverage_pct": round(float(100.0 * covered / len(test_k)), 1),
                             })
@@ -502,15 +628,26 @@ class ConsumptionForecaster:
                 maes = [f["mae_kwh"] for f in folds]
                 rmses = [f["rmse_kwh"] for f in folds]
                 mapes = [f["mape_percent"] for f in folds if f["mape_percent"] is not None]
+                wapes = [f["wape_percent"] for f in folds if f.get("wape_percent") is not None]
                 covs = [f["ci_coverage_pct"] for f in folds]
                 mae = float(np.mean(maes)) if maes else None
                 rmse = float(np.mean(rmses)) if rmses else None
                 mape = float(np.mean(mapes)) if mapes is not None and len(mapes) > 0 else None
                 worst_mape = max(mapes) if mapes else None
+                wape = float(np.mean(wapes)) if wapes else None
+                worst_wape = max(wapes) if wapes else None
                 coverage = float(np.mean(covs)) if covs else None
 
                 # The fold details already carry conformally-scaled coverage.
                 ci_scale = float(backtest.get("ci_scale", 1.0) or 1.0)
+                # Volatility widening: when the most recent month is wilder
+                # than the training window's overall volatility, widen the
+                # future band so it reflects the current regime's noise.
+                recent_std = float(np.std(series.values[-30:])) if len(series) >= 30 else 0.0
+                train_std = float(np.std(series.values))
+                vol_ratio = (recent_std / train_std) if train_std > 0 else 1.0
+                vol_mult = min(max(vol_ratio, 1.0), 2.0)
+                ci_scale_total = ci_scale * vol_mult
 
                 # ---- Future forecast from the winning model ----
                 if winner_is_profile:
@@ -521,14 +658,14 @@ class ConsumptionForecaster:
                         {
                             "date": (last_date + timedelta(days=i + 1)).strftime("%Y-%m-%d"),
                             "predicted_kwh": round(max(0.0, float(p[i])), 2),
-                            "lower_bound_kwh": round(max(0.0, float(lo[i])), 2),
-                            "upper_bound_kwh": round(max(float(lo[i]), float(hi[i])), 2),
+                            "lower_bound_kwh": round(max(0.0, float(p[i]) - abs(float(hi[i]) - float(lo[i])) / 2.0 * ci_scale_total), 2),
+                            "upper_bound_kwh": round(float(p[i]) + abs(float(hi[i]) - float(lo[i])) / 2.0 * ci_scale_total, 2),
                         }
                         for i in range(forecast_days)
                     ]
                     info = {
                         "model_name": "seasonal_profile_ensemble",
-                        "model_version": "1.4.0",
+                        "model_version": "1.5.0",
                         "status": "ready",
                         "trained_on": "meter_history",
                         "training_rows": num_days,
@@ -539,15 +676,24 @@ class ConsumptionForecaster:
                             "fold_spacing_days": 28,
                             "mae_kwh": round(mae, 2) if mae is not None else None,
                             "rmse_kwh": round(rmse, 2) if rmse is not None else None,
+                            "wape_percent": round(wape, 1) if wape is not None else None,
+                            "worst_fold_wape_percent": round(worst_wape, 1) if worst_wape is not None else None,
                             "mape_percent": round(mape, 1) if mape is not None else None,
                             "worst_fold_mape_percent": round(worst_mape, 1) if worst_mape is not None else None,
                             "ci_coverage_pct": round(coverage, 1) if coverage is not None else None,
+                            "ci_scale_factor": round(ci_scale_total, 3),
+                            "volatility_ratio": round(vol_ratio, 3),
                             "reliability": (
-                                "stable" if (worst_mape is not None and worst_mape <= 15)
-                                else "moderate" if (worst_mape is not None and worst_mape <= 35)
-                                else "volatile" if worst_mape is not None
+                                "stable" if (worst_wape is not None and worst_wape <= 20)
+                                else "moderate" if (worst_wape is not None and worst_wape <= 40)
+                                else "volatile" if worst_wape is not None
                                 else "unknown"
                             ),
+                            "regime_change": {
+                                "detected": bool(regime.get("used")),
+                                "change_date": regime.get("change_date") if regime.get("used") else None,
+                                "ratio": regime.get("ratio") if regime.get("used") else None,
+                            },
                             "fold_details": folds,
                             "candidate_mean_mae": backtest.get("candidate_mean_mae"),
                             "_disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER,
@@ -562,7 +708,8 @@ class ConsumptionForecaster:
 
                 if winner_key == "gbm":
                     # Gradient-boosting winner: quantile GBM trained on the
-                    # full history, recursive forecast with conformal scaling.
+                    # (regime-aware) history, recursive forecast with conformal
+                    # scaling + volatility widening.
                     temps_series = variants["temp"][0].ravel() if "temp" in variants else None
                     temps_full = None
                     if temps_series is not None:
@@ -577,11 +724,10 @@ class ConsumptionForecaster:
                         models_full, series.values, list(dates) + future_dates,
                         temps_full, num_days, forecast_days,
                     )
-                    ci_scale = float(backtest.get("ci_scale", 1.0) or 1.0)
                     points = []
                     for i in range(forecast_days):
                         med = max(0.0, float(p[i]))
-                        half = abs(float(hi[i]) - float(lo[i])) / 2.0 * ci_scale
+                        half = abs(float(hi[i]) - float(lo[i])) / 2.0 * ci_scale_total
                         points.append({
                             "date": (last_date + timedelta(days=i + 1)).strftime("%Y-%m-%d"),
                             "predicted_kwh": round(med, 2),
@@ -590,7 +736,7 @@ class ConsumptionForecaster:
                         })
                     info = {
                         "model_name": "gbm_quantile_recursive",
-                        "model_version": "1.4.0",
+                        "model_version": "1.5.0",
                         "status": "ready",
                         "trained_on": "meter_history",
                         "training_rows": num_days,
@@ -601,18 +747,27 @@ class ConsumptionForecaster:
                             "fold_spacing_days": 28,
                             "mae_kwh": round(mae, 2) if mae is not None else None,
                             "rmse_kwh": round(rmse, 2) if rmse is not None else None,
+                            "wape_percent": round(wape, 1) if wape is not None else None,
+                            "worst_fold_wape_percent": round(worst_wape, 1) if worst_wape is not None else None,
                             "mape_percent": round(mape, 1) if mape is not None else None,
                             "worst_fold_mape_percent": round(worst_mape, 1) if worst_mape is not None else None,
                             "ci_coverage_pct": round(coverage, 1) if coverage is not None else None,
+                            "ci_scale_factor": round(ci_scale_total, 3),
+                            "volatility_ratio": round(vol_ratio, 3),
                             "reliability": (
-                                "stable" if (worst_mape is not None and worst_mape <= 15)
-                                else "moderate" if (worst_mape is not None and worst_mape <= 35)
-                                else "volatile" if worst_mape is not None
+                                "stable" if (worst_wape is not None and worst_wape <= 20)
+                                else "moderate" if (worst_wape is not None and worst_wape <= 40)
+                                else "volatile" if worst_wape is not None
                                 else "unknown"
                             ),
+                            "regime_change": {
+                                "detected": bool(regime.get("used")),
+                                "change_date": regime.get("change_date") if regime.get("used") else None,
+                                "ratio": regime.get("ratio") if regime.get("used") else None,
+                            },
                             "fold_details": folds,
                             "candidate_mean_mae": backtest.get("candidate_mean_mae"),
-                            "features": "lagged consumption + rolling means + calendar"
+                            "features": "lagged consumption + rolling means + calendar + regime ratio"
                                         + (" + temperature" if temps_full is not None else ""),
                             "_disclaimer": ConsumptionForecaster.HOLDOUT_DISCLAIMER,
                         },
@@ -639,7 +794,6 @@ class ConsumptionForecaster:
                 # by the backtest error quantiles so its coverage is honest.
                 m_full, m_fut = variants[winner_variant]
                 use_exog = winner_variant != "none"
-                ci_scale = float(backtest.get("ci_scale", 1.0) or 1.0)
                 full_fit = _fit_sarimax(series, m_full if use_exog else None, best_order)
                 forecast_res = full_fit.get_forecast(
                     steps=forecast_days, exog=m_fut if use_exog else None
@@ -651,7 +805,7 @@ class ConsumptionForecaster:
                 for i in range(forecast_days):
                     f_date = (last_date + timedelta(days=i + 1)).strftime("%Y-%m-%d")
                     val = max(0.0, float(mean_pred.iloc[i]))
-                    half = abs(float(conf_int.iloc[i, 1]) - float(conf_int.iloc[i, 0])) / 2.0 * ci_scale
+                    half = abs(float(conf_int.iloc[i, 1]) - float(conf_int.iloc[i, 0])) / 2.0 * ci_scale_total
                     low = max(0.0, val - half)
                     high = val + half
                     points.append({
@@ -663,18 +817,18 @@ class ConsumptionForecaster:
 
                 # Reliability grade from the worst backtest fold — the UI uses
                 # this to tell the user how much to trust the horizon.
-                if worst_mape is None:
+                if worst_wape is None:
                     reliability = "unknown"
-                elif worst_mape <= 15:
+                elif worst_wape <= 20:
                     reliability = "stable"
-                elif worst_mape <= 35:
+                elif worst_wape <= 40:
                     reliability = "moderate"
                 else:
                     reliability = "volatile"
 
                 info = {
                     "model_name": "sarimax_daily_consumption",
-                    "model_version": "1.4.0",
+                    "model_version": "1.5.0",
                     "status": "ready",
                     "trained_on": "meter_history",
                     "training_rows": num_days,
@@ -685,11 +839,19 @@ class ConsumptionForecaster:
                         "fold_spacing_days": 28,
                         "mae_kwh": round(mae, 2) if mae is not None else None,
                         "rmse_kwh": round(rmse, 2) if rmse is not None else None,
+                        "wape_percent": round(wape, 1) if wape is not None else None,
+                        "worst_fold_wape_percent": round(worst_wape, 1) if worst_wape is not None else None,
                         "mape_percent": round(mape, 1) if mape is not None else None,
                         "worst_fold_mape_percent": round(worst_mape, 1) if worst_mape is not None else None,
                         "ci_coverage_pct": round(coverage, 1) if coverage is not None else None,
-                        "ci_scale_factor": round(ci_scale, 3),
+                        "ci_scale_factor": round(ci_scale_total, 3),
+                        "volatility_ratio": round(vol_ratio, 3),
                         "reliability": reliability,
+                        "regime_change": {
+                            "detected": bool(regime.get("used")),
+                            "change_date": regime.get("change_date") if regime.get("used") else None,
+                            "ratio": regime.get("ratio") if regime.get("used") else None,
+                        },
                         "fold_details": folds,
                         "selected_order": backtest.get("selected_order", list(best_order)),
                         "selected_exog": winner_variant,
