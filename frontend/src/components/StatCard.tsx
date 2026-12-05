@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import AnimatedNumber from './ui/AnimatedNumber';
+import InfoTip from './ui/InfoTip';
 
 interface Props {
   label: string;
@@ -7,6 +8,8 @@ interface Props {
   unit?: string;
   icon?: ReactNode;
   subtext?: string;
+  /** Plain-language "where does this number come from" note (info icon). */
+  info?: string;
   trend?: { value: number; label: string };
   tone?: 'emerald' | 'cyan' | 'amber' | 'rose' | 'default';
 }
@@ -20,7 +23,7 @@ const toneVar: Record<string, string> = {
 };
 
 /** Instrument readout card: micro-label, mono numeral, tone rail. */
-export default function StatCard({ label, value, unit, icon, subtext, trend, tone = 'default' }: Props) {
+export default function StatCard({ label, value, unit, icon, subtext, info, trend, tone = 'default' }: Props) {
   const color = toneVar[tone] || 'var(--text-primary)';
   const numeric = typeof value === 'number';
 
@@ -39,7 +42,10 @@ export default function StatCard({ label, value, unit, icon, subtext, trend, ton
         }}
       />
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '0.8rem' }}>
-        <span className="metric-label">{label}</span>
+        <span className="metric-label">
+          {label}
+          {info && <InfoTip text={info} />}
+        </span>
         {icon && (
           <div
             style={{

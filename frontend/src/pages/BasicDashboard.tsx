@@ -109,6 +109,7 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
             icon={<Zap size={15} />}
             tone="amber"
             subtext="30-second meter tick"
+            info="Live power from your main meter — updated on every 30-second meter tick."
           />
           <StatCard
             label="Today's usage"
@@ -117,6 +118,7 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
             icon={<Activity size={15} />}
             tone="cyan"
             subtext="Daily accumulation"
+            info="Energy recorded by your meter since midnight today — it accumulates as the day goes on."
           />
           <StatCard
             label="Projected invoice"
@@ -124,6 +126,7 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
             icon={<Receipt size={15} />}
             tone={billData?.bill_spike_detected ? 'rose' : 'default'}
             subtext={billData?.bill_spike_detected ? 'Slab breach imminent' : 'Within budget range'}
+            info="This month's usage × the active slab rate, continued at your current daily pace — from your own metered readings."
           />
           <StatCard
             label="Billing period"
@@ -132,6 +135,7 @@ export default function BasicDashboard({ readings }: { readings: LiveReading[] }
             icon={<Calendar size={15} />}
             tone="default"
             subtext={billData ? `${billData.days_remaining} days left` : '12 days left'}
+            info="Where you are in the current 30-day billing cycle."
           />
         </motion.div>
       </div>

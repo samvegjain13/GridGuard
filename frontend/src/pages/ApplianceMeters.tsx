@@ -168,7 +168,7 @@ export default function ApplianceMeters({ readings }: Props) {
 
         {loaded && cards.length === 0 && (
           <div style={{ padding: '1rem', color: 'var(--text-tertiary)', fontSize: '0.78125rem' }}>
-            No appliance meters found for this building.
+            No appliance meters found for this home.
           </div>
         )}
 

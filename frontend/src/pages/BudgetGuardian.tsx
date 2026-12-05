@@ -17,7 +17,7 @@ interface BillEstimate {
   bill_spike_detected: boolean;
 }
 
-type Risk = 'ontrack' | 'close' | 'over';
+type Risk = 'ontrack' | 'close' | 'projected' | 'over';
 
 const riskMeta: Record<Risk, { label: string; color: string; bg: string; note: string }> = {
   ontrack: {
@@ -32,11 +32,17 @@ const riskMeta: Record<Risk, { label: string; color: string; bg: string; note: s
     bg: 'var(--accent-amber-subtle)',
     note: 'You are close to your budget. A few small changes will keep you safe.',
   },
+  projected: {
+    label: 'On track to exceed',
+    color: 'var(--accent-amber)',
+    bg: 'var(--accent-amber-subtle)',
+    note: 'At this pace you will cross your budget before the month ends — nothing over yet.',
+  },
   over: {
     label: 'Over budget',
     color: 'var(--accent-rose)',
     bg: 'var(--accent-rose-subtle)',
-    note: 'At this pace you will cross your budget before the month ends.',
+    note: 'You have already spent more than your monthly budget.',
   },
 };
 
@@ -81,13 +87,17 @@ export default function BudgetGuardian() {
     setSaving(false);
   };
 
+  // "Over budget" is reserved for an ACTUAL overrun (spent > budget). A
+  // projection past the budget is "On track to exceed" — a warning, not a fact.
   const risk: Risk | null =
     budget && bill
-      ? bill.projected_cost_inr > budget
+      ? bill.current_cost_inr > budget
         ? 'over'
-        : bill.projected_cost_inr > budget * 0.85
-          ? 'close'
-          : 'ontrack'
+        : bill.projected_cost_inr > budget
+          ? 'projected'
+          : bill.projected_cost_inr > budget * 0.85
+            ? 'close'
+            : 'ontrack'
       : null;
 
   const pctUsed = budget && bill ? Math.min(150, (bill.current_cost_inr / budget) * 100) : 0;
@@ -101,7 +111,7 @@ export default function BudgetGuardian() {
   // Plain-language suggestions, scaled to the projected overspend
   const tariff = bill && bill.projected_kwh > 0 ? bill.projected_cost_inr / bill.projected_kwh : 7.0;
   const suggestions =
-    risk === 'over' || risk === 'close'
+    risk === 'over' || risk === 'projected' || risk === 'close'
       ? [
           {
             title: 'Run the AC 1 hour less each day',
@@ -119,10 +129,10 @@ export default function BudgetGuardian() {
             title: 'Switch off set-top box and chargers at night',
             save: Math.round(0.3 * tariff * 30),
           },
-        ].slice(0, risk === 'over' ? 4 : 3)
+        ].slice(0, risk === 'close' ? 3 : 4)
       : [];
 
-  const barColor = risk === 'over' ? chartTokens.danger : risk === 'close' ? 'var(--accent-amber)' : 'var(--accent-emerald)';
+  const barColor = risk === 'over' ? chartTokens.danger : risk === 'close' || risk === 'projected' ? 'var(--accent-amber)' : 'var(--accent-emerald)';
 
   return (
     <div>
@@ -204,7 +214,7 @@ export default function BudgetGuardian() {
                       className="tag"
                       style={{ background: riskMeta[risk].bg, color: riskMeta[risk].color, fontSize: '0.6875rem', padding: '0.35rem 0.75rem' }}
                     >
-                      {risk === 'over' ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
+                      {risk === 'over' || risk === 'projected' ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
                       {riskMeta[risk].label}
                     </span>
                   )}

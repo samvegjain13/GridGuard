@@ -7,6 +7,7 @@ import PageHeader from '../components/ui/PageHeader';
 import { itemVariants } from '../components/ui/PageTransition';
 import { useChartTokens } from '../hooks/useChartTokens';
 import HourlyForecastPanel from '../components/HourlyForecastPanel';
+import InfoTip from '../components/ui/InfoTip';
 
 function ForecastTooltip({ active, payload, label }: any) {
   if (!active || !payload || payload.length === 0) return null;
@@ -147,7 +148,10 @@ export default function EnterpriseForecast() {
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
-          <span className="metric-label">Predictive Accuracy (WAPE)</span>
+          <span className="metric-label">
+            Predictive Accuracy (WAPE)
+            <InfoTip text="WAPE = the model's average error as a share of your actual load, measured by replaying past weeks it wasn't trained on (a backtest)." />
+          </span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--brand-primary)', marginTop: 6 }}>
             {wape !== null && wape < 100 ? `${wape.toFixed(1)}%` : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
               {forecast?.model_info?.eval_metrics?.backtest_folds
@@ -179,7 +183,10 @@ export default function EnterpriseForecast() {
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
-          <span className="metric-label">Predicted peak day</span>
+          <span className="metric-label">
+            Predicted peak day
+            <InfoTip text="The forecast day with the highest expected energy — peak penalties are based on these maxima, so flattening this day saves money." />
+          </span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--accent-amber)', marginTop: 6 }}>
             {peakPoint ? Math.round(peakPoint.predicted_kwh).toLocaleString() : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>kWh</span>
           </div>

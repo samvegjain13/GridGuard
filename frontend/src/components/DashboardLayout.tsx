@@ -2,31 +2,11 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import {
-  Home,
-  Clock,
-  Receipt,
-  Bell,
-  Sparkles,
-  ShieldCheck,
-  History,
-  LayoutDashboard,
-  Cpu,
-  Flame,
-  SearchAlert,
-  Sliders,
-  Building2,
-  Layers,
-  TrendingUp,
-  Award,
-  AlertTriangle,
-  FileText,
-  Users,
-  CreditCard,
-  Gauge,
   PanelLeftClose,
   PanelLeftOpen,
   LogOut,
   Menu,
+  Command,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import Logo from './Logo';
@@ -34,13 +14,10 @@ import SimulatedBadge from './SimulatedBadge';
 import ConnectionStatus from './ConnectionStatus';
 import ThemeToggle from './ThemeToggle';
 import PageTransition from './ui/PageTransition';
+import CommandPalette from './CommandPalette';
+import { TIER_NAV, type NavItem } from './tierNav';
 
-export interface NavItem {
-  label: string;
-  path: string;
-  icon: ReactNode;
-  badge?: string;
-}
+export type { NavItem };
 
 const TIER_LABEL: Record<string, string> = {
   BASIC: 'MY HOME',
@@ -54,67 +31,25 @@ export default function DashboardLayout({ children, connState }: { children: Rea
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const tier = user?.effective_tier || 'BASIC';
 
   // Close the mobile drawer on navigation
   useEffect(() => setMobileOpen(false), [location.pathname]);
 
-  const tierNav: Record<string, { suiteTitle: string; links: NavItem[]; toolTitle?: string; tools?: NavItem[] }> = {
-    BASIC: {
-      suiteTitle: 'My Home',
-      links: [
-        { label: 'Household Overview', path: '/dashboard', icon: <Home size={15} /> },
-        { label: 'Usage History', path: '/dashboard/history', icon: <Clock size={15} /> },
-        { label: 'Daily Bill Analysis', path: '/dashboard/bill', icon: <Receipt size={15} /> },
-        { label: 'Budget Guardian', path: '/dashboard/budget', icon: <ShieldCheck size={15} /> },
-        { label: 'Alerts', path: '/dashboard/alerts', icon: <Bell size={15} /> },
-        { label: 'Energy Recommendations', path: '/dashboard/recommendations', icon: <Sparkles size={15} /> },
-      ],
-      toolTitle: 'Account',
-      tools: [
-        { label: 'Plans & Subscription', path: '/dashboard/subscription', icon: <CreditCard size={15} /> },
-      ],
-    },
-    PRO: {
-      suiteTitle: 'My Appliances',
-      links: [
-        { label: 'Appliance Overview', path: '/dashboard', icon: <LayoutDashboard size={15} /> },
-        { label: 'Appliance Meters', path: '/dashboard/appliances', icon: <Cpu size={15} /> },
-        { label: 'Appliance History', path: '/dashboard/appliance-history', icon: <History size={15} /> },
-        { label: 'Hourly Usage', path: '/dashboard/hourly', icon: <Clock size={15} /> },
-        { label: 'Occupancy Intelligence', path: '/dashboard/occupancy-flow', icon: <Flame size={15} />, badge: 'Sensor' },
-      ],
-      toolTitle: 'Smart Tools',
-      tools: [
-        { label: 'Energy Leak Detective', path: '/dashboard/leaks', icon: <SearchAlert size={15} />, badge: 'AI' },
-        { label: 'Savings Simulator', path: '/dashboard/simulator-calc', icon: <Sliders size={15} /> },
-        { label: 'Appliance Optimization', path: '/dashboard/optimize', icon: <Sparkles size={15} /> },
-        { label: 'Hourly Alerts', path: '/dashboard/alerts', icon: <Bell size={15} /> },
-        { label: 'Plans & Subscription', path: '/dashboard/subscription', icon: <CreditCard size={15} /> },
-      ],
-    },
-    ENTERPRISE: {
-      suiteTitle: 'My Organization',
-      links: [
-        { label: 'Command Center', path: '/dashboard', icon: <Building2 size={15} /> },
-        { label: 'Building Portfolio', path: '/dashboard/buildings', icon: <Building2 size={15} /> },
-        { label: 'Floors & Zones', path: '/dashboard/floormap', icon: <Layers size={15} /> },
-        { label: 'Equipment Load', path: '/dashboard/equipment', icon: <Cpu size={15} /> },
-      ],
-      toolTitle: 'Insights',
-      tools: [
-        { label: 'Energy Score', path: '/dashboard/energy-score', icon: <Gauge size={15} /> },
-        { label: 'Demand Forecasting', path: '/dashboard/forecast', icon: <TrendingUp size={15} />, badge: 'ML' },
-        { label: 'Energy Benchmarking', path: '/dashboard/benchmarks', icon: <Award size={15} /> },
-        { label: 'Facility Anomalies', path: '/dashboard/anomalies', icon: <AlertTriangle size={15} /> },
-        { label: 'Reports', path: '/dashboard/reports', icon: <FileText size={15} /> },
-        { label: 'Team & Access', path: '/dashboard/team', icon: <Users size={15} /> },
-        { label: 'Plans & Subscription', path: '/dashboard/subscription', icon: <CreditCard size={15} /> },
-      ],
-    },
-  };
+  // Global Ctrl+K / Cmd+K — open the command palette
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
-  const currentConfig = tierNav[tier] || tierNav.BASIC;
+  const currentConfig = TIER_NAV[tier] || TIER_NAV.BASIC;
 
   const renderNav = (items: NavItem[], kind: 'primary' | 'tool') =>
     items.map((item) => {
@@ -263,6 +198,31 @@ export default function DashboardLayout({ children, connState }: { children: Rea
 
       {/* Account tray */}
       <div style={{ padding: collapsed ? '0.7rem 0.5rem' : '0.8rem 0.9rem', borderTop: '1px solid var(--border-subtle)', background: 'var(--bg-inset)' }}>
+        {!collapsed && (
+          <button
+            onClick={() => setPaletteOpen(true)}
+            className="btn-ghost"
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.5rem',
+              padding: '0.4rem 0.55rem',
+              marginBottom: '0.55rem',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+              fontSize: '0.6875rem',
+              color: 'var(--text-tertiary)',
+            }}
+            title="Open the command palette (Ctrl+K)"
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Command size={12} /> Quick jump
+            </span>
+            <span className="mono-data" style={{ fontSize: '0.5625rem', letterSpacing: '0.1em' }}>CTRL K</span>
+          </button>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: collapsed ? 'center' : 'space-between', gap: '0.5rem' }}>
           {!collapsed && (
             <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
@@ -355,6 +315,9 @@ export default function DashboardLayout({ children, connState }: { children: Rea
           </div>
         </main>
       </div>
+
+      {/* Ctrl+K command palette */}
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   );
 }

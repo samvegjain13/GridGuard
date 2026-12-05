@@ -444,13 +444,15 @@ export default function SeeHowPage() {
     <div style={{ minHeight: '100vh', background: 'var(--bg-base)' }}>
       <SiteNav />
 
-      <AnimatePresence mode="wait">
-        {!tier ? (
+      {/* Chooser ↔ tour swap is a plain conditional (no exit animation):
+          AnimatePresence would unmount the 3D canvas synchronously mid-render,
+          which React forbids ("Attempted to synchronously unmount a root…")
+          and which also left stale state — re-entering resumed the old slide. */}
+      {!tier ? (
           <motion.div
             key="chooser"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0, y: -14 }}
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4 }}
             className="grid-canvas"
             style={{ minHeight: 'calc(100vh - 105px)' }}
@@ -524,11 +526,10 @@ export default function SeeHowPage() {
             </div>
           </motion.div>
         ) : (
-          <motion.div key={'sim-' + tier} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.35 }}>
+          <motion.div key={'sim-' + tier} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.35 }}>
             <Simulation tier={tier} onExit={() => { setTier(null); window.scrollTo({ top: 0 }); }} />
           </motion.div>
         )}
-      </AnimatePresence>
     </div>
   );
 }

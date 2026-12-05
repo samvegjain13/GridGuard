@@ -27,7 +27,7 @@ export default function OptimizePage() {
       {/* Metrics */}
       <motion.div variants={itemVariants} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
         <StatCard
-          label="Facility Waste Score"
+          label="Home Waste Score"
           value={data.waste_score}
           unit="/ 100"
           tone={data.waste_score > 65 ? 'emerald' : 'rose'}
