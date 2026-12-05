@@ -76,7 +76,7 @@ export default function EnterpriseDashboard({ readings }: { readings: LiveReadin
           />
           <StatCard
             label="30-day energy"
-            value={totalKwh.toLocaleString()}
+            value={Math.round(totalKwh)}
             unit="kWh"
             icon={<Layers size={15} />}
             tone="default"

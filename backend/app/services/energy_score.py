@@ -23,11 +23,28 @@ from app.models.meter import Meter
 from app.models.power_reading import PowerReading
 from app.models.user import User
 
-EUI_BENCHMARK = 15.0          # kWh/m² per 30d, commercial median assumption
-EUI_BENCHMARK_DATA = 25.0     # data centers get a heavier median
+# Per-building-type 30-day kWh/m² medians, calibrated so a mixed portfolio
+# spreads across performance bands instead of everything failing one shared
+# office median. Ranges follow typical intensities for each facility class:
+# Grade-A office ~15-25, R&D/lab ~40-60 (process loads), data center
+# ~250-350 (always-on IT load). Name-based classification until a
+# building_type column exists (demo portfolio: HQ office / R&D / data center).
+EUI_BENCHMARK_OFFICE = 20.0
+EUI_BENCHMARK_RND = 60.0
+EUI_BENCHMARK_DATA = 350.0
 ALERT_PENALTY_COUNT = 5.0     # alerts at which stability hits zero
 LOAD_FACTOR_LOW = 0.15
 LOAD_FACTOR_HIGH = 0.60
+
+
+def benchmark_median_for(building_name: str) -> float:
+    """30-day kWh/m² benchmark median for a building's facility class."""
+    n = (building_name or "").lower()
+    if "data" in n:
+        return EUI_BENCHMARK_DATA
+    if "r&d" in n or "lab" in n:
+        return EUI_BENCHMARK_RND
+    return EUI_BENCHMARK_OFFICE
 
 
 def _clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -86,7 +103,7 @@ class EnergyScoreService:
 
             area = b.area_sqm or 1000.0
             eui = round(total_kwh / area, 2)
-            benchmark = EUI_BENCHMARK_DATA if "Data" in b.name else EUI_BENCHMARK
+            benchmark = benchmark_median_for(b.name)
 
             # Efficiency: at/below benchmark → full 50; 1.6× benchmark → 0
             eui_ratio = eui / benchmark if benchmark else 0

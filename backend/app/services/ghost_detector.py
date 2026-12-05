@@ -239,6 +239,7 @@ class GhostConsumptionDetector:
         }
 
         if existing:
+            existing.title = f"Ghost power: {appliance_name} in an empty {room_name}"
             existing.message = message
             existing.metadata_json = meta
             existing.created_at = now

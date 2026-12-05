@@ -4,6 +4,7 @@ import { FileText, Download, CheckCircle, Clock } from 'lucide-react';
 import api from '../api/client';
 import PageHeader from '../components/ui/PageHeader';
 import { itemVariants } from '../components/ui/PageTransition';
+import { formatIN } from '../utils/format';
 
 interface OrgReport {
   code: string;
@@ -85,7 +86,7 @@ export default function EnterpriseReports() {
               <div>
                 <span className="micro-label">Portfolio energy · 30d</span>
                 <div className="mono-data" style={{ fontSize: '1.3rem', fontWeight: 600, color: 'var(--brand-primary)', marginTop: 3 }}>
-                  {Math.round(data.org.total_kwh_30d).toLocaleString()} kWh
+                  {formatIN(data.org.total_kwh_30d)} kWh
                 </div>
               </div>
               <div className="divider-v" />

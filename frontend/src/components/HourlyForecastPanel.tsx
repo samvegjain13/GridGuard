@@ -7,6 +7,7 @@ import {
 import api from '../api/client';
 import { itemVariants } from './ui/PageTransition';
 import { useChartTokens } from '../hooks/useChartTokens';
+import { formatIN } from '../utils/format';
 
 interface Props {
   meterId: string | null;
@@ -25,10 +26,12 @@ function ChartTooltip({ active, payload }: any) {
       <div className="tt-label">{hourLabel(p.hour_start)}</div>
       <div className="tt-value">{p.predicted_kwh} kWh</div>
       <div className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', marginTop: 2 }}>
-        ≈ {Math.round(p.predicted_kwh * 1000).toLocaleString()} W average that hour
+        ≈ {formatIN(p.predicted_kwh * 1000)} W average that hour
       </div>
+      {/* The band fields are stored in kWh (same series as the prediction);
+          shown here in average-watts to match the line above. */}
       <div className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)' }}>
-        band {p.lower_bound_kwh} – {p.upper_bound_kwh} kWh
+        band {formatIN(p.lower_bound_kwh * 1000)} – {formatIN(p.upper_bound_kwh * 1000)} W average
       </div>
     </div>
   );
@@ -81,7 +84,7 @@ export default function HourlyForecastPanel({ meterId }: Props) {
               ) : (
                 <div style={{ fontSize: '0.95rem', color: 'var(--text-primary)' }}>
                   Around <strong style={{ color: 'var(--accent-amber)' }}>{peakHour}</strong> — about{' '}
-                  <strong>{Math.round(peak.predicted_w).toLocaleString()} W</strong> on average that hour
+                  <strong>{formatIN(peak.predicted_w)} W</strong> on average that hour
                 </div>
               )}
             </div>

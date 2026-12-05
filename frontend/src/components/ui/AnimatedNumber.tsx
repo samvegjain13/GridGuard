@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { animate } from 'motion/react';
+import { formatIN } from '../../utils/format';
 
 interface Props {
   value: number;
@@ -47,10 +48,7 @@ export default function AnimatedNumber({
   return (
     <span className={className} style={style}>
       {prefix}
-      {display.toLocaleString(undefined, {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-      })}
+      {formatIN(display, decimals)}
       {suffix}
     </span>
   );
