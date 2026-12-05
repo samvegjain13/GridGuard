@@ -36,18 +36,14 @@ export default function EnterpriseDashboard({ readings }: { readings: LiveReadin
     api.get('/insights/benchmarks').then((r) => setBenchmarks(r.data.items || [])).catch(() => {});
   }, [readings]);
 
-  const totalPower = readings.filter((r) => r.meter_type === 'main').reduce((s, r) => s + r.power_w, 0) || 18450;
-  const totalKwh = buildings.reduce((s, b) => s + (b.total_energy_kwh || 0), 0) || 48200;
+  const totalPower = readings.filter((r) => r.meter_type === 'main').reduce((s, r) => s + r.power_w, 0);
+  const totalKwh = buildings.reduce((s, b) => s + (b.total_energy_kwh || 0), 0);
 
-  const radarData = benchmarks.length > 0 ? benchmarks.map((b) => ({
+  const radarData = benchmarks.map((b) => ({
     building: b.building_name.split(' ')[0],
     EUI: b.energy_intensity_kwh_sqm,
     Benchmark: b.benchmark_median,
-  })) : [
-    { building: 'Tower A', EUI: 142, Benchmark: 160 },
-    { building: 'Tower B', EUI: 185, Benchmark: 160 },
-    { building: 'Logistics', EUI: 98, Benchmark: 110 },
-  ];
+  }));
 
   return (
     <div>
@@ -117,11 +113,7 @@ export default function EnterpriseDashboard({ readings }: { readings: LiveReadin
 
           <div style={{ height: 260, width: '100%' }}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={buildings.length > 0 ? buildings : [
-                { building_name: 'HQ Tower A', total_energy_kwh: 24500, kwh_per_sqm: 142 },
-                { building_name: 'Innovation Hub', total_energy_kwh: 15200, kwh_per_sqm: 185 },
-                { building_name: 'Logistics Facility', total_energy_kwh: 8500, kwh_per_sqm: 98 },
-              ]}>
+              <BarChart data={buildings.length > 0 ? buildings : []}>
                 <CartesianGrid strokeDasharray="2 5" stroke={chartTokens.grid} vertical={false} />
                 <XAxis dataKey="building_name" tick={{ fill: chartTokens.textMuted, fontSize: 10, fontFamily: 'IBM Plex Mono' }} axisLine={{ stroke: chartTokens.grid }} tickLine={false} />
                 <YAxis tick={{ fill: chartTokens.textMuted, fontSize: 10, fontFamily: 'IBM Plex Mono' }} unit=" kWh" axisLine={false} tickLine={false} />

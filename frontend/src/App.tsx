@@ -29,6 +29,7 @@ const EnterpriseDashboard = lazy(() => import('./pages/EnterpriseDashboard'));
 const EnterpriseBuildings = lazy(() => import('./pages/EnterpriseBuildings'));
 const EnterpriseFloorZones = lazy(() => import('./pages/EnterpriseFloorZones'));
 const EnterpriseEquipment = lazy(() => import('./pages/EnterpriseEquipment'));
+const FacilityAnomaliesPage = lazy(() => import('./pages/FacilityAnomalies'));
 const EnterpriseForecast = lazy(() => import('./pages/EnterpriseForecast'));
 const EnterpriseReports = lazy(() => import('./pages/EnterpriseReports'));
 const EnterpriseTeam = lazy(() => import('./pages/EnterpriseTeam'));
@@ -90,6 +91,7 @@ function DashboardRouter() {
         <Route path="buildings" element={<EnterpriseBuildings />} />
         <Route path="floormap" element={<EnterpriseFloorZones />} />
         <Route path="equipment" element={<EnterpriseEquipment />} />
+        <Route path="anomalies" element={<FacilityAnomaliesPage />} />
         <Route path="forecast" element={<EnterpriseForecast />} />
         <Route path="benchmarks" element={<BenchmarksPage />} />
         <Route path="energy-score" element={<EnergyScorePage />} />

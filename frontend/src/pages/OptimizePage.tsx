@@ -69,7 +69,7 @@ export default function OptimizePage() {
                     {s.appliance_name}
                   </span>
                   <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', letterSpacing: '0.08em', marginLeft: 8 }}>
-                    {String(s.room_name).toUpperCase()} · {String(s.category).toUpperCase()}
+                    {String(s.room_name).toUpperCase()}{s.category && s.category !== s.room_name ? ` · ${String(s.category).toUpperCase()}` : ''}
                   </span>
                 </div>
 

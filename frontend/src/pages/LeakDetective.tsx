@@ -12,108 +12,142 @@ interface LeakIncident {
   appliance_name: string;
   location: string;
   category: string;
-  baseline_power_w: number;
-  detected_power_w: number;
-  excess_power_w: number;
+  detected_power_w: number | null;
   severity: 'critical' | 'high' | 'medium';
   suspected_cause: string;
   action_recommendation: string;
-  daily_waste_kwh: number;
+  monthly_waste_kwh: number;
   monthly_waste_inr: number;
-  history: { hour: string; normal: number; observed: number }[];
+  meter_id: string | null;
 }
 
 export default function LeakDetectivePage() {
   const [incidents, setIncidents] = useState<LeakIncident[]>([]);
   const [selectedIncident, setSelectedIncident] = useState<LeakIncident | null>(null);
+  const [history, setHistory] = useState<{ hour: string; normal: number | null; observed: number | null }[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const chartTokens = useChartTokens();
 
   useEffect(() => {
-    // Generate incidents from active optimization and alert records
+    // Build investigation leads from the meter's REAL records: ghost-power
+    // alerts (draw while the space was empty) + the optimization analysis.
     Promise.all([
       api.get('/alerts').catch(() => ({ data: { items: [] } })),
       api.get('/insights/optimization').catch(() => ({ data: { suggestions: [] } })),
-    ]).then(() => {
-      // Synthesize deep investigation records from backend detection findings
-      const mockIncidents: LeakIncident[] = [
-        {
-          id: 'leak-1',
-          appliance_name: 'Server Room Inrow AC-02',
-          location: 'Floor 2 • Server Suite',
-          category: 'HVAC',
-          baseline_power_w: 1200,
-          detected_power_w: 3450,
-          excess_power_w: 2250,
-          severity: 'critical',
-          suspected_cause: 'Dual-compressor short-cycling due to choked condenser return valve.',
-          action_recommendation: 'Inspect secondary compressor thermal threshold sensor and cycle valve filter.',
-          daily_waste_kwh: 54.0,
-          monthly_waste_inr: 10530,
-          history: Array.from({ length: 24 }).map((_, i) => ({
-            hour: `${String(i).padStart(2, '0')}:00`,
-            normal: 1150 + Math.sin(i / 3) * 100,
-            observed: i >= 6 ? 3400 + Math.random() * 200 : 1200 + Math.random() * 80,
-          })),
-        },
-        {
-          id: 'leak-2',
-          appliance_name: 'Split AC 1.5T',
-          location: 'Master Bedroom',
-          category: 'HVAC',
-          baseline_power_w: 180,
-          detected_power_w: 1650,
-          excess_power_w: 1470,
-          severity: 'high',
-          suspected_cause: 'Continuous compressor engagement while ambient temperature matches target setpoint.',
-          action_recommendation: 'Recalibrate room thermostat thermocouple; check refrigerant charge.',
-          daily_waste_kwh: 11.7,
-          monthly_waste_inr: 2280,
-          history: Array.from({ length: 24 }).map((_, i) => ({
-            hour: `${String(i).padStart(2, '0')}:00`,
-            normal: 180 + (i > 22 || i < 6 ? 700 : 0),
-            observed: 1600 + Math.random() * 90,
-          })),
-        },
-        {
-          id: 'leak-3',
-          appliance_name: 'Water Heater Geyser 25L',
-          location: 'Guest Wing',
-          category: 'Water Heating',
-          baseline_power_w: 40,
-          detected_power_w: 2000,
-          excess_power_w: 1960,
-          severity: 'high',
-          suspected_cause: 'Thermostat stuck in ON position resulting in continuous heating and PRV discharge.',
-          action_recommendation: 'Inspect bi-metallic thermostat cutoff switch and check pressure relief valve.',
-          daily_waste_kwh: 15.6,
-          monthly_waste_inr: 3042,
-          history: Array.from({ length: 24 }).map((_, i) => ({
-            hour: `${String(i).padStart(2, '0')}:00`,
-            normal: i === 7 || i === 8 ? 1900 : 40,
-            observed: i >= 7 ? 2000 : 40,
-          })),
-        },
-      ];
+    ]).then(([alertsRes, optRes]) => {
+      const alerts = (alertsRes.data.items || []) as any[];
+      const suggestions = (optRes.data.suggestions || []) as any[];
 
-      setIncidents(mockIncidents);
-      setSelectedIncident(mockIncidents[0]);
+      const incidents: LeakIncident[] = [];
+      const seen = new Set<string>();
+      const meterByAppliance = new Map<string, string | null>();
+
+      for (const a of alerts) {
+        const meta = a.metadata_json || {};
+        const name = meta.appliance_name || a.title;
+        const key = `alert-${a.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        meterByAppliance.set(`${name}|${meta.room_name || '—'}`, a.meter_id || null);
+        const monthlyInr = Number(meta.potential_inr || 0);
+        const severity = monthlyInr >= 400 ? 'critical' : monthlyInr >= 120 ? 'high' : 'medium';
+        incidents.push({
+          id: key,
+          appliance_name: name,
+          location: meta.room_name || '—',
+          category: (a.category || 'consumption').replace(/^\w/, (c: string) => c.toUpperCase()),
+          detected_power_w: meta.power_w != null ? Number(meta.power_w) : null,
+          severity,
+          suspected_cause: a.message || 'Consumption detected while the space was empty.',
+          action_recommendation: 'Schedule a smart-plug cutoff or enable auto-off for this meter.',
+          monthly_waste_kwh: Number(meta.potential_kwh || 0),
+          monthly_waste_inr: monthlyInr,
+          meter_id: a.meter_id || null,
+        });
+      }
+
+      for (const s of suggestions) {
+        const matchKey = `${s.appliance_name}|${s.room_name}`;
+        // The optimization analysis aggregates all events for the appliance —
+        // if an alert lead for the same appliance exists, adopt the aggregate
+        // instead of showing the appliance twice.
+        const existing = incidents.find(
+          (i) => `${i.appliance_name}|${i.location}` === matchKey
+        );
+        if (existing) {
+          existing.monthly_waste_kwh = Number(s.potential_savings_kwh_month || 0);
+          existing.monthly_waste_inr = Number(s.potential_savings_inr_month || 0);
+          continue;
+        }
+        const key = `opt-${s.appliance_name}-${s.room_name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const monthlyInr = Number(s.potential_savings_inr_month || 0);
+        const severity = monthlyInr >= 400 ? 'critical' : monthlyInr >= 120 ? 'high' : 'medium';
+        incidents.push({
+          id: key,
+          appliance_name: s.appliance_name,
+          location: s.room_name || '—',
+          category: (s.category || 'consumption').replace(/^\w/, (c: string) => c.toUpperCase()),
+          detected_power_w: null,
+          severity,
+          suspected_cause: s.recommendation,
+          action_recommendation: 'Review the schedule and enable auto-off for the affected hours.',
+          monthly_waste_kwh: Number(s.potential_savings_kwh_month || 0),
+          monthly_waste_inr: monthlyInr,
+          meter_id: meterByAppliance.get(matchKey) || null,
+        });
+      }
+
+      incidents.sort((a, b) => b.monthly_waste_inr - a.monthly_waste_inr);
+      setIncidents(incidents);
+      setSelectedIncident(incidents[0] || null);
+      setLoading(false);
     });
   }, []);
 
-  const LeakTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="chart-tooltip">
-          <div className="tt-label">{label}</div>
-          {payload.map((p: any, i: number) => (
-            <div key={i} className="tt-value" style={{ color: p.dataKey === 'observed' ? chartTokens.danger : chartTokens.primary, marginTop: i > 0 ? 2 : 0 }}>
-              {p.name}: {Math.round(p.value)} W
-            </div>
-          ))}
-        </div>
-      );
+  // Lazily fetch the selected appliance's REAL last-24h consumption and its
+  // learned hour-norm, so the chart shows actual vs expected — no fabrication.
+  useEffect(() => {
+    if (!selectedIncident?.meter_id) {
+      setHistory([]);
+      return;
     }
-    return null;
+    setHistoryLoading(true);
+    Promise.all([
+      api.get(`/analytics/consumption/hourly?meter_id=${selectedIncident.meter_id}&days_ago=1`)
+        .catch(() => ({ data: { items: [] } })),
+      api.get(`/insights/fingerprint?meter_id=${selectedIncident.meter_id}`)
+        .catch(() => ({ data: { profile: [] } })),
+    ]).then(([hourlyRes, fpRes]) => {
+      const hourly = (hourlyRes.data.items || []) as any[];
+      const profile = (fpRes.data.profile || []) as any[];
+      const merged = hourly.map((h) => {
+        const norm = profile.find((p) => p.hour === h.hour);
+        return {
+          hour: `${String(h.hour).padStart(2, '0')}:00`,
+          observed: Number(h.energy_kwh.toFixed(3)),
+          normal: norm ? Number(norm.avg_kwh.toFixed(3)) : null,
+        };
+      });
+      setHistory(merged);
+      setHistoryLoading(false);
+    });
+  }, [selectedIncident]);
+
+  const LeakTooltip = ({ active, payload, label }: any) => {
+    if (!active || !payload || payload.length === 0) return null;
+    return (
+      <div className="chart-tooltip">
+        <div className="tt-label">{label}</div>
+        {payload.map((p: any, i: number) => (
+          <div key={i} className="tt-value" style={{ color: p.dataKey === 'observed' ? chartTokens.danger : chartTokens.primary, marginTop: i > 0 ? 2 : 0 }}>
+            {p.name}: {p.value != null ? `${p.value} kWh` : '—'}
+          </div>
+        ))}
+      </div>
+    );
   };
 
   return (
@@ -132,8 +166,23 @@ export default function LeakDetectivePage() {
             <span className="micro-label">
               Active Anomaly Leads ({incidents.length})
             </span>
-            <span className="mono-data" style={{ fontSize: '0.625rem', color: chartTokens.secondary, fontWeight: 600, letterSpacing: '0.08em' }}>ZERO FALSE-POSITIVE FILTER</span>
+            <span className="mono-data" style={{ fontSize: '0.625rem', color: chartTokens.secondary, fontWeight: 600, letterSpacing: '0.08em' }}>FROM YOUR ALERTS</span>
           </div>
+
+          {loading && (
+            <div className="panel-interactive" style={{ padding: '1.125rem', color: 'var(--text-tertiary)', fontSize: '0.78125rem' }}>
+              Analyzing your alerts…
+            </div>
+          )}
+
+          {!loading && incidents.length === 0 && (
+            <div className="panel-interactive" style={{ padding: '1.125rem', display: 'flex', gap: '0.6rem', alignItems: 'flex-start' }}>
+              <CheckCircle2 size={16} color="var(--accent-emerald)" style={{ flexShrink: 0, marginTop: 2 }} />
+              <span style={{ fontSize: '0.78125rem', color: 'var(--text-secondary)' }}>
+                No leaks detected right now — nothing is running noticeably above its normal pattern.
+              </span>
+            </div>
+          )}
 
           {incidents.map((item) => {
             const isSelected = selectedIncident?.id === item.id;
@@ -157,151 +206,122 @@ export default function LeakDetectivePage() {
                   <span
                     className="tag"
                     style={{
-                      background: item.severity === 'critical' ? 'var(--accent-rose-subtle)' : 'var(--accent-amber-subtle)',
-                      color: item.severity === 'critical' ? chartTokens.danger : chartTokens.warning,
+                      background: item.severity === 'critical' ? 'var(--accent-rose-subtle)' : item.severity === 'high' ? 'var(--accent-amber-subtle)' : 'var(--bg-inset)',
+                      color: borderAccent,
                       flexShrink: 0,
                     }}
                   >
-                    +{item.excess_power_w}W
+                    {item.severity}
                   </span>
                 </div>
-
-                <div className="mono-data" style={{ fontSize: '0.5625rem', color: 'var(--text-tertiary)', letterSpacing: '0.08em', marginBottom: '0.75rem' }}>
-                  {item.location.toUpperCase()} · {item.category.toUpperCase()}
+                <div className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', letterSpacing: '0.06em', marginBottom: '0.5rem' }}>
+                  {item.location.toUpperCase()}{item.category && item.category !== item.location ? ` · ${item.category.toUpperCase()}` : ''}
                 </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', paddingTop: '0.65rem', borderTop: '1px solid var(--border-subtle)' }}>
-                  <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', letterSpacing: '0.08em' }}>EST. WASTE</span>
-                  <span className="mono-data" style={{ fontWeight: 600, fontSize: '0.71875rem', color: chartTokens.danger }}>
-                    ₹{item.monthly_waste_inr.toLocaleString()}/mo ({item.daily_waste_kwh} kWh/d)
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.71875rem' }}>
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    ≈ ₹{item.monthly_waste_inr.toLocaleString()} / mo avoidable
                   </span>
+                  {item.detected_power_w != null && (
+                    <span className="mono-data" style={{ color: chartTokens.danger, fontWeight: 600 }}>
+                      {Math.round(item.detected_power_w).toLocaleString()} W now
+                    </span>
+                  )}
                 </div>
               </div>
             );
           })}
         </motion.div>
 
-        {/* Right: Investigation details Inspector */}
-        {selectedIncident ? (
-          <motion.div variants={itemVariants} className="panel corner-ticks" style={{ padding: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', paddingBottom: '1.25rem', borderBottom: '1px solid var(--border-subtle)', flexWrap: 'wrap', gap: '0.75rem' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem', flexWrap: 'wrap' }}>
-                  <h2 className="display-title" style={{ fontSize: '1.05rem', margin: 0, color: 'var(--text-primary)' }}>
-                    {selectedIncident.appliance_name}
-                  </h2>
-                  <span className="tag" style={{ background: 'var(--signal-subtle)', color: chartTokens.secondary }}>
-                    Investigation details
+        {/* Right: Detail View */}
+        <motion.div variants={itemVariants} className="panel" style={{ padding: '1.5rem' }}>
+          {!selectedIncident ? (
+            <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-tertiary)', fontSize: '0.78125rem' }}>
+              Select an anomaly lead to investigate.
+            </div>
+          ) : (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.1rem', flexWrap: 'wrap', gap: '0.6rem' }}>
+                <div>
+                  <div className="micro-label" style={{ marginBottom: 4 }}>Investigation</div>
+                  <h2 className="display-title" style={{ fontSize: '1.05rem', margin: 0 }}>{selectedIncident.appliance_name}</h2>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
+                    {selectedIncident.location} · {selectedIncident.category}
                   </span>
                 </div>
-                <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', letterSpacing: '0.08em' }}>
-                  {selectedIncident.location.toUpperCase()} · CATEGORY: {selectedIncident.category.toUpperCase()}
-                </span>
-              </div>
-
-              <div style={{ textAlign: 'right' }}>
-                <span className="metric-label" style={{ display: 'block' }}>Estimated Run Rate Waste</span>
-                <span className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: chartTokens.danger }}>
-                  ₹{selectedIncident.monthly_waste_inr.toLocaleString()} <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>/ month</span>
-                </span>
-              </div>
-            </div>
-
-            {/* Metrics Breakdown */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', margin: '1.25rem 0' }}>
-              <div className="panel-inset" style={{ padding: '0.875rem' }}>
-                <span className="metric-label" style={{ display: 'block' }}>Normal Baseline</span>
-                <div className="mono-data" style={{ fontSize: '1.2rem', fontWeight: 600, color: chartTokens.primary, marginTop: 4 }}>
-                  {selectedIncident.baseline_power_w} <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>W</span>
-                </div>
-              </div>
-              <div className="panel-inset" style={{ padding: '0.875rem' }}>
-                <span className="metric-label" style={{ display: 'block' }}>Observed Active Draw</span>
-                <div className="mono-data" style={{ fontSize: '1.2rem', fontWeight: 600, color: chartTokens.danger, marginTop: 4 }}>
-                  {selectedIncident.detected_power_w} <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>W</span>
-                </div>
-              </div>
-              <div className="panel-inset" style={{ padding: '0.875rem' }}>
-                <span className="metric-label" style={{ display: 'block' }}>Delta (Parasitic Leak)</span>
-                <div className="mono-data" style={{ fontSize: '1.2rem', fontWeight: 600, color: chartTokens.warning, marginTop: 4 }}>
-                  +{selectedIncident.excess_power_w} <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>W</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Baseline vs Observed Chart */}
-            <div style={{ marginBottom: '1.5rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                <h3 className="display-title" style={{ fontSize: '0.95rem', margin: 0, color: 'var(--text-primary)' }}>
-                  Usage vs normal pattern
-                </h3>
-                <div className="mono-data" style={{ display: 'flex', gap: '1rem', fontSize: '0.625rem', letterSpacing: '0.08em' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: chartTokens.primary }}>
-                    <span style={{ width: 8, height: 8, borderRadius: 2, background: chartTokens.primary }} /> EXPECTED MODEL BASELINE
-                  </span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: chartTokens.danger }}>
-                    <span style={{ width: 8, height: 8, borderRadius: 2, background: chartTokens.danger }} /> MEASURED
-                  </span>
-                </div>
-              </div>
-
-              <div style={{ height: 230, width: '100%' }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={selectedIncident.history}>
-                    <defs>
-                      <linearGradient id="colorObserved" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor={chartTokens.danger} stopOpacity={0.35} />
-                        <stop offset="95%" stopColor={chartTokens.danger} stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="2 5" stroke={chartTokens.grid} vertical={false} />
-                    <XAxis dataKey="hour" tick={{ fill: chartTokens.textMuted, fontSize: 10, fontFamily: 'IBM Plex Mono' }} axisLine={{ stroke: chartTokens.grid }} tickLine={false} />
-                    <YAxis tick={{ fill: chartTokens.textMuted, fontSize: 10, fontFamily: 'IBM Plex Mono' }} unit="W" axisLine={false} tickLine={false} />
-                    <Tooltip content={<LeakTooltip />} cursor={{ stroke: chartTokens.textMuted, strokeDasharray: '2 5' }} />
-                    <Area type="monotone" dataKey="observed" stroke={chartTokens.danger} strokeWidth={2} fillOpacity={1} fill="url(#colorObserved)" name="Observed Power (W)" />
-                    <Area type="monotone" dataKey="normal" stroke={chartTokens.primary} strokeWidth={1.5} strokeDasharray="4 4" fill="none" name="Baseline Normal (W)" />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Diagnostic RCA & Recommended Action */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-              <div style={{ padding: '1rem', borderRadius: 'var(--radius-md)', background: 'var(--accent-rose-subtle)', border: '1px solid var(--accent-rose)' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', fontWeight: 700, color: chartTokens.danger, textTransform: 'uppercase', marginBottom: '0.35rem' }}>
-                  <AlertTriangle size={14} /> Diagnostic Suspected Root Cause
-                </span>
-                <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                  {selectedIncident.suspected_cause}
-                </p>
-                <span style={{ display: 'block', fontSize: '0.6875rem', color: 'var(--text-tertiary)', marginTop: '0.5rem' }}>
-                  * Statistical anomaly inference — physical inspection required.
-                </span>
-              </div>
-
-              <div style={{ padding: '1rem', borderRadius: 'var(--radius-md)', background: 'var(--brand-primary-subtle)', border: '1px solid var(--border-accent)' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', fontWeight: 700, color: chartTokens.primary, textTransform: 'uppercase', marginBottom: '0.35rem' }}>
-                  <CheckCircle2 size={14} /> Recommended Mitigation Protocol
-                </span>
-                <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                  {selectedIncident.action_recommendation}
-                </p>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  style={{ marginTop: '0.75rem', padding: '0.35rem 0.75rem', fontSize: '0.75rem' }}
-                  onClick={() => alert(`Remediation task logged for ${selectedIncident.appliance_name}. Simulation acknowledgement registered.`)}
+                <span
+                  className="tag"
+                  style={{
+                    background: selectedIncident.severity === 'critical' ? 'var(--accent-rose-subtle)' : 'var(--accent-amber-subtle)',
+                    color: selectedIncident.severity === 'critical' ? chartTokens.danger : chartTokens.warning,
+                  }}
                 >
-                  Apply Automation Rule
-                </button>
+                  {selectedIncident.severity === 'critical' ? <AlertTriangle size={11} style={{ marginRight: 4 }} /> : null}
+                  {selectedIncident.severity}
+                </span>
               </div>
-            </div>
-          </motion.div>
-        ) : (
-          <div className="panel" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-tertiary)' }}>
-            Pick an alert on the left to see the details.
-          </div>
-        )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.7rem', marginBottom: '1.1rem' }}>
+                <div className="panel-inset" style={{ padding: '0.7rem 0.9rem' }}>
+                  <span className="metric-label">Avoidable / month</span>
+                  <div className="mono-data" style={{ fontSize: '1.1rem', fontWeight: 600, color: chartTokens.danger, marginTop: 3 }}>
+                    {selectedIncident.monthly_waste_kwh.toFixed(1)} kWh
+                  </div>
+                </div>
+                <div className="panel-inset" style={{ padding: '0.7rem 0.9rem' }}>
+                  <span className="metric-label">Cost impact</span>
+                  <div className="mono-data" style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 3 }}>
+                    ₹{selectedIncident.monthly_waste_inr.toLocaleString()}
+                  </div>
+                </div>
+                {selectedIncident.detected_power_w != null && (
+                  <div className="panel-inset" style={{ padding: '0.7rem 0.9rem' }}>
+                    <span className="metric-label">Draw when found</span>
+                    <div className="mono-data" style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 3 }}>
+                      {Math.round(selectedIncident.detected_power_w).toLocaleString()} W
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="panel-inset" style={{ padding: '0.8rem 1rem', marginBottom: '1rem' }}>
+                <span className="metric-label" style={{ display: 'block', marginBottom: 3 }}>What was detected</span>
+                <span style={{ fontSize: '0.78125rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  {selectedIncident.suspected_cause}
+                </span>
+              </div>
+
+              <div className="panel-inset" style={{ padding: '0.8rem 1rem', marginBottom: '1.2rem' }}>
+                <span className="metric-label" style={{ display: 'block', marginBottom: 3 }}>Recommended action</span>
+                <span style={{ fontSize: '0.78125rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  {selectedIncident.action_recommendation}
+                </span>
+              </div>
+
+              {/* Real last-24h actual vs the learned hour-norm */}
+              <div className="micro-label" style={{ marginBottom: 8 }}>
+                Last 24 hours — actual vs this meter's normal
+              </div>
+              <div style={{ height: 200, width: '100%' }}>
+                {historyLoading || history.length === 0 ? (
+                  <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-tertiary)', fontSize: '0.75rem' }}>
+                    {historyLoading ? 'Loading recent readings…' : 'No recent hourly data for this meter.'}
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={history}>
+                      <CartesianGrid strokeDasharray="2 5" stroke={chartTokens.grid} vertical={false} />
+                      <XAxis dataKey="hour" tick={{ fill: chartTokens.textMuted, fontSize: 9, fontFamily: 'IBM Plex Mono' }} axisLine={{ stroke: chartTokens.grid }} tickLine={false} interval={2} />
+                      <YAxis tick={{ fill: chartTokens.textMuted, fontSize: 10, fontFamily: 'IBM Plex Mono' }} unit=" kWh" axisLine={false} tickLine={false} />
+                      <Tooltip content={<LeakTooltip />} cursor={{ stroke: chartTokens.primary, strokeOpacity: 0.3, strokeDasharray: '3 3' }} />
+                      <Area type="monotone" dataKey="normal" stroke={chartTokens.primary} strokeWidth={1.5} strokeDasharray="4 3" fill="none" name="This meter's normal" connectNulls />
+                      <Area type="monotone" dataKey="observed" stroke={chartTokens.danger} strokeWidth={2} fill={chartTokens.danger} fillOpacity={0.08} name="Observed" connectNulls />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+            </>
+          )}
+        </motion.div>
       </div>
     </div>
   );

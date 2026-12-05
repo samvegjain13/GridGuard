@@ -9,6 +9,7 @@ from app.models.alert import Alert
 from app.models.meter import Meter
 from app.models.appliance import Appliance
 from app.models.power_reading import PowerReading
+from app.models.room import Room
 from app.models.enums import SubscriptionTier, MeterType, UserRole
 from app.schemas.alerts import AlertResponse, AlertListResponse, AlertMarkReadResponse
 from app.services.hierarchy_validator import HierarchyValidator
@@ -55,8 +56,38 @@ async def list_alerts(
     alerts = res.scalars().all()
     unread = sum(1 for a in alerts if not a.is_read)
 
+    # Entity consistency: ghost-power alerts carry the appliance name from
+    # creation time. Resolve each alert's appliance name through the CURRENT
+    # catalog (meter -> appliance) so renamed appliances never surface under
+    # an old identity.
+    current_names: dict[uuid.UUID, str] = {}
+    meter_ids = {a.meter_id for a in alerts if a.meter_id}
+    if meter_ids:
+        meter_rows = await db.execute(select(Meter).where(Meter.id.in_(meter_ids)))
+        meter_to_appliance = {m.id: m.appliance_id for m in meter_rows.scalars().all()}
+        appliance_ids = {aid for aid in meter_to_appliance.values() if aid}
+        if appliance_ids:
+            app_rows = await db.execute(select(Appliance).where(Appliance.id.in_(appliance_ids)))
+            id_to_name = {a.id: a.name for a in app_rows.scalars().all()}
+            for a in alerts:
+                if not a.meter_id:
+                    continue
+                aid = meter_to_appliance.get(a.meter_id)
+                if aid and aid in id_to_name:
+                    current_names[a.meter_id] = id_to_name[aid]
+
+    items = []
+    for a in alerts:
+        item = AlertResponse.model_validate(a)
+        if a.meter_id and a.meter_id in current_names:
+            meta = dict(item.metadata_json or {})
+            if meta.get("appliance_name"):
+                meta["appliance_name"] = current_names[a.meter_id]
+            item.metadata_json = meta
+        items.append(item)
+
     return AlertListResponse(
-        items=[AlertResponse.model_validate(a) for a in alerts],
+        items=items,
         unread_count=unread,
         total=len(alerts),
     )
@@ -229,42 +260,129 @@ async def get_optimization_insights(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Evaluates potential avoidable consumption excluding always_on appliances.
+    Evaluates potential avoidable consumption from the meter's REAL ghost-power
+    and wastage alerts (the same records that drive the Alerts page) — grouped
+    per appliance, no hardcoded fixtures.
     """
     alerts_res = await db.execute(
         select(Alert).where(Alert.user_id == current_user.id, Alert.alert_type == "wastage")
     )
     wastage_alerts = alerts_res.scalars().all()
 
-    suggestions = [
-        OptimizationSuggestion(
-            category="HVAC",
-            appliance_name="Split AC 1.5T",
-            room_name="Master Bedroom",
-            potential_savings_kwh_month=84.0,
-            potential_savings_inr_month=655.0,
-            recommendation="Potential avoidable consumption detected during vacant daytime hours (10 AM - 4 PM). Enable occupancy auto-off schedule.",
-            priority="High",
-        ),
-        OptimizationSuggestion(
-            category="HVAC",
-            appliance_name="Desert Cooler",
-            room_name="Living Room",
-            potential_savings_kwh_month=38.0,
-            potential_savings_inr_month=296.0,
-            recommendation="Overnight operation detected after 11 PM with zero room occupancy. Schedule smart plug cutoff at 11:30 PM.",
-            priority="Medium",
-        ),
-        OptimizationSuggestion(
-            category="Water Heating",
-            appliance_name="Storage Geyser 25L",
-            room_name="Master Bedroom",
-            potential_savings_kwh_month=24.0,
-            potential_savings_inr_month=187.0,
-            recommendation="Continuous 4-hour heating cycle observed. Inspect thermostat cutoff or set 25-minute morning timer.",
-            priority="Medium",
-        ),
-    ]
+    # Group the real wastage alerts per METER (the entity), resolving the
+    # current appliance/room identity from the catalog afterwards. Each alert
+    # carries its ghost-power metadata (power_w, vacancy, potential savings).
+    grouped: dict[tuple[str, str], dict] = {}
+    appliance_category: dict[str, str] = {}
+    for alert in wastage_alerts:
+        meta = alert.metadata_json or {}
+        name = meta.get("appliance_name") or alert.title
+        room = meta.get("room_name", "—")
+        meter_key = str(alert.meter_id) if alert.meter_id else f"{name}|{room}"
+        key = (meter_key,)
+        entry = grouped.setdefault(key, {
+            "kwh": 0.0, "inr": 0.0, "power_w": 0.0,
+            "vacancy_minutes": 0, "events": 0, "meter_id": alert.meter_id,
+        })
+        entry["kwh"] += float(meta.get("potential_kwh", 0.0))
+        entry["inr"] += float(meta.get("potential_inr", 0.0))
+        entry["power_w"] = max(entry["power_w"], float(meta.get("power_w", 0.0)))
+        entry["vacancy_minutes"] = max(entry["vacancy_minutes"], int(meta.get("vacancy_minutes", 0)))
+        entry["events"] += 1
+        if alert.meter_id:
+            appliance_category.setdefault(str(alert.meter_id), "")
+
+    # Appliance categories from the DB (meters join appliances 1:1)
+    if grouped:
+        org_building_ids = (
+            await db.execute(select(Building.id).where(Building.org_id == current_user.org_id))
+        ).scalars().all() if current_user.org_id else []
+        if org_building_ids:
+            meter_rows = await db.execute(
+                select(Meter).where(
+                    Meter.building_id.in_(org_building_ids),
+                    Meter.appliance_id.isnot(None),
+                )
+            )
+            meter_to_appliance = {m.id: m.appliance_id for m in meter_rows.scalars().all()}
+            if meter_to_appliance:
+                app_rows = await db.execute(
+                    select(Appliance).where(Appliance.id.in_(set(meter_to_appliance.values())))
+                )
+                id_to_category = {a.id: (a.category or "appliance") for a in app_rows.scalars().all()}
+                for key, entry in grouped.items():
+                    if entry["meter_id"]:
+                        aid = meter_to_appliance.get(entry["meter_id"])
+                        if aid and aid in id_to_category:
+                            entry["category"] = id_to_category[aid] or "appliance"
+
+    # Appliance categories from the DB (meters join appliances 1:1)
+    if grouped:
+        org_building_ids = (
+            await db.execute(select(Building.id).where(Building.org_id == current_user.org_id))
+        ).scalars().all() if current_user.org_id else []
+        if org_building_ids:
+            meter_rows = await db.execute(
+                select(Meter).where(
+                    Meter.building_id.in_(org_building_ids),
+                    Meter.appliance_id.isnot(None),
+                )
+            )
+            meter_to_appliance = {m.id: m.appliance_id for m in meter_rows.scalars().all()}
+            if meter_to_appliance:
+                app_rows = await db.execute(
+                    select(Appliance).where(Appliance.id.in_(set(meter_to_appliance.values())))
+                )
+                id_to_appliance = {a.id: a for a in app_rows.scalars().all()}
+                for key, entry in grouped.items():
+                    if entry["meter_id"]:
+                        aid = meter_to_appliance.get(entry["meter_id"])
+                        if aid and aid in id_to_appliance:
+                            entry["category"] = id_to_appliance[aid].category or "appliance"
+
+    suggestions = []
+    for key, entry in grouped.items():
+        kwh, inr = entry["kwh"], entry["inr"]
+        if kwh <= 0:
+            continue
+        # Resolve the CURRENT identity from the catalog: old alerts may carry
+        # pre-rename appliance/room names — the DB is the source of truth.
+        current_name, current_room, category = "(unknown meter)", "—", "appliance"
+        if entry["meter_id"]:
+            m_row = await db.get(Meter, entry["meter_id"])
+            if m_row:
+                a_row = await db.get(Appliance, m_row.appliance_id) if m_row.appliance_id else None
+                if a_row:
+                    current_name = a_row.name
+                    category = a_row.category or category
+                if m_row.room_id:
+                    room_row = await db.get(Room, m_row.room_id)
+                    if room_row:
+                        current_room = room_row.name
+        if kwh < 0.5:
+            continue  # stale/noise alerts below the materiality floor
+        priority = "High" if inr >= 400 else ("Medium" if inr >= 120 else "Low")
+        vacancy_hours = entry["vacancy_minutes"] / 60.0
+        vacancy_txt = (
+            f"the space has been empty for about {vacancy_hours:.0f} hours"
+            if vacancy_hours >= 1
+            else "the space was empty at the time"
+        )
+        suggestions.append(OptimizationSuggestion(
+            category=category.capitalize(),
+            appliance_name=current_name,
+            room_name=current_room,
+            potential_savings_kwh_month=round(kwh, 1),
+            potential_savings_inr_month=round(inr, 1),
+            recommendation=(
+                f"Drawn while {vacancy_txt} — about {kwh:.1f} kWh "
+                f"(₹{inr:.0f}) avoidable across {entry['events']} detected event"
+                f"{'s' if entry['events'] != 1 else ''}. Schedule a smart-plug cutoff "
+                f"or enable auto-off for this meter."
+            ),
+            priority=priority,
+        ))
+    suggestions.sort(key=lambda s: s.potential_savings_inr_month, reverse=True)
 
     total_kwh = sum(s.potential_savings_kwh_month for s in suggestions)
     total_inr = sum(s.potential_savings_inr_month for s in suggestions)

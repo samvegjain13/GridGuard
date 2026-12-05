@@ -106,7 +106,7 @@ export default function DashboardLayout({ children, connState }: { children: Rea
         { label: 'Energy Score', path: '/dashboard/energy-score', icon: <Gauge size={15} /> },
         { label: 'Demand Forecasting', path: '/dashboard/forecast', icon: <TrendingUp size={15} />, badge: 'ML' },
         { label: 'Energy Benchmarking', path: '/dashboard/benchmarks', icon: <Award size={15} /> },
-        { label: 'Facility Anomalies', path: '/dashboard/leaks', icon: <AlertTriangle size={15} /> },
+        { label: 'Facility Anomalies', path: '/dashboard/anomalies', icon: <AlertTriangle size={15} /> },
         { label: 'Reports', path: '/dashboard/reports', icon: <FileText size={15} /> },
         { label: 'Team & Access', path: '/dashboard/team', icon: <Users size={15} /> },
         { label: 'Plans & Subscription', path: '/dashboard/subscription', icon: <CreditCard size={15} /> },

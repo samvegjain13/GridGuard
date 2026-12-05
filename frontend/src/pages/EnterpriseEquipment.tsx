@@ -1,52 +1,95 @@
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { Building2, Cpu } from 'lucide-react';
+import api from '../api/client';
 import PageHeader from '../components/ui/PageHeader';
 import { itemVariants } from '../components/ui/PageTransition';
+import { useRealtimeData } from '../hooks/useRealtimeData';
+
+interface EquipmentItem {
+  meter_id: string;
+  name: string;
+  room: string;
+  rated_w: number;
+  active_w: number | null;
+}
+
+interface BuildingFleet {
+  building_id: string;
+  building: string;
+  equipment: EquipmentItem[];
+  total_active_w: number;
+}
 
 export default function EnterpriseEquipment() {
-  const facilities = [
-    {
-      building: 'HQ Tower A (Corporate Main)',
-      total_kw: 124.5,
-      equipment: [
-        { name: 'Central Chiller Plant A (Screw Compressor)', floor: 'Basement Mechanical', rated_kw: 65.0, active_kw: 48.2, status: 'Normal Load', powerFactor: 0.94 },
-        { name: 'Primary Air Handling Units (AHU Loop 1-4)', floor: 'Floor 1-4 Service Mezzanine', rated_kw: 28.0, active_kw: 21.4, status: 'Normal Load', powerFactor: 0.91 },
-        { name: 'Dual Passenger Elevator Bank (x4)', floor: 'Core Lift Shaft', rated_kw: 32.0, active_kw: 14.8, status: 'Peak Morning Duty', powerFactor: 0.88 },
-        { name: 'Core Server Room Inrow Precision Cooling', floor: 'Floor 2 Server Suite', rated_kw: 12.0, active_kw: 9.8, status: 'Secondary Compressor Alert', isAnomaly: true, powerFactor: 0.86 },
-      ]
-    },
-    {
-      building: 'Innovation Hub (R&D Laboratories)',
-      total_kw: 78.2,
-      equipment: [
-        { name: 'Cleanroom HVAC & HEPA Filter Arrays', floor: 'Level 1 Labs', rated_kw: 45.0, active_kw: 38.6, status: 'Continuous Duty', powerFactor: 0.96 },
-        { name: 'Precision Environmental Test Chambers', floor: 'Level 2 Testing Bay', rated_kw: 30.0, active_kw: 18.2, status: 'Normal Load', powerFactor: 0.92 },
-        { name: 'Exhaust Fume Scrubber Fans', floor: 'Rooftop Plant', rated_kw: 18.0, active_kw: 14.1, status: 'Normal Load', powerFactor: 0.89 },
-      ]
-    },
-    {
-      building: 'Regional Logistics Center',
-      total_kw: 42.0,
-      equipment: [
-        { name: 'High-Bay Automated Sorting Conveyor Grid', floor: 'Main Warehouse Hall', rated_kw: 35.0, active_kw: 22.4, status: 'Shift Operation', powerFactor: 0.93 },
-        { name: 'Dock Levelers & Cold Inbound Buffer', floor: 'Loading Bay 1-6', rated_kw: 20.0, active_kw: 12.8, status: 'Normal Load', powerFactor: 0.87 },
-      ]
-    }
-  ];
+  const { readings } = useRealtimeData();
+  const [fleets, setFleets] = useState<BuildingFleet[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    // Single catalog: the enterprise org tree supplies buildings, rooms and
+    // each equipment meter's rated power; live draw comes from the feed.
+    api.get('/org/tree').then((r) => {
+      const blds = (r.data.buildings || []) as any[];
+      const fleets: BuildingFleet[] = blds.map((b) => {
+        const equipment: EquipmentItem[] = [];
+        for (const fl of b.floors || []) {
+          for (const rm of fl.rooms || []) {
+            for (const ap of rm.appliances || []) {
+              equipment.push({
+                meter_id: ap.meter_id,
+                name: ap.name,
+                room: rm.name,
+                rated_w: Number(ap.rated_power_w || 0),
+                active_w: null,
+              });
+            }
+          }
+        }
+        return {
+          building_id: b.id,
+          building: b.name,
+          equipment,
+          total_active_w: 0,
+        };
+      });
+      setFleets(fleets);
+      setLoading(false);
+    }).catch(() => setLoading(false));
+  }, []);
+
+  // attach live draw per equipment meter
+  const liveByMeter = new Map(readings.map((r) => [r.meter_id, r.power_w]));
+  const fleetsWithLive = fleets.map((f) => {
+    const equipment = f.equipment.map((e) => ({
+      ...e,
+      active_w: liveByMeter.get(e.meter_id) ?? null,
+    }));
+    return {
+      ...f,
+      equipment,
+      total_active_w: equipment.reduce((s, e) => s + (e.active_w ?? 0), 0),
+    };
+  });
 
   return (
     <div>
       <PageHeader
         eyebrow="Enterprise · assets"
         title="Heavy Facility Equipment & Machinery Intelligence"
-        description="Enterprise Edition — Chiller plants, primary AHUs, elevator banks, cleanrooms and warehouse motor loads."
+        description="Enterprise Edition — rated vs live draw for every metered asset in the portfolio, from the shared building catalog."
         accentIcon={<Cpu size={14} />}
       />
 
-      {/* Facilities Equipment Cards */}
+      {loading && (
+        <div className="panel" style={{ padding: '1.5rem', color: 'var(--text-tertiary)', fontSize: '0.78125rem' }}>
+          Loading your equipment fleet…
+        </div>
+      )}
+
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-        {facilities.map((fac, idx) => (
-          <motion.div key={idx} variants={itemVariants} className="panel" style={{ padding: '1.5rem' }}>
+        {fleetsWithLive.map((fac) => (
+          <motion.div key={fac.building_id} variants={itemVariants} className="panel" style={{ padding: '1.5rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.125rem', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '0.875rem', gap: '1rem', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Building2 size={15} color="var(--brand-primary)" />
@@ -59,64 +102,55 @@ export default function EnterpriseEquipment() {
               </div>
               <div style={{ textAlign: 'right' }}>
                 <span className="mono-data" style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--brand-primary)' }}>
-                  {fac.total_kw.toFixed(1)} kW
+                  {fac.total_active_w > 0 ? `${(fac.total_active_w / 1000).toFixed(1)} kW` : '—'}
                 </span>
-                <span className="micro-label" style={{ display: 'block' }}>Total Active Machinery</span>
+                <span className="micro-label" style={{ display: 'block' }}>Total live draw</span>
               </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
-              {fac.equipment.map((eq, eIdx) => {
-                const eqColor = eq.isAnomaly ? 'var(--accent-rose)' : 'var(--brand-primary)';
+              {fac.equipment.map((eq) => {
+                const utilization = eq.rated_w > 0 && eq.active_w != null ? eq.active_w / eq.rated_w : null;
+                const eqColor = utilization != null && utilization > 0.9 ? 'var(--accent-rose)' : 'var(--brand-primary)';
                 return (
-                  <div
-                    key={eIdx}
-                    className="panel-interactive"
-                    style={{
-                      padding: '1.125rem',
-                      borderLeft: `3px solid ${eqColor}`,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                    }}
-                  >
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.35rem', gap: '0.5rem' }}>
-                        <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                          {eq.name}
+                  <div key={eq.meter_id} className="panel-elevated" style={{ padding: '1.1rem', borderLeft: `3px solid ${eqColor}` }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.6rem', gap: '0.5rem' }}>
+                      <span style={{ fontSize: '0.78125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        {eq.name}
+                      </span>
+                      {utilization != null && (
+                        <span className="mono-data" style={{ fontSize: '0.6875rem', color: utilization > 0.9 ? 'var(--accent-rose)' : 'var(--text-tertiary)' }}>
+                          {Math.round(utilization * 100)}% of rated
+                        </span>
+                      )}
+                    </div>
+                    <div className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', letterSpacing: '0.06em', marginBottom: '0.6rem' }}>
+                      {eq.room.toUpperCase()}
+                    </div>
+                    <div className="panel-inset" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', padding: '0.6rem 0.8rem' }}>
+                      <div>
+                        <span className="metric-label" style={{ display: 'block' }}>Rated</span>
+                        <span className="mono-data" style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {(eq.rated_w / 1000).toFixed(1)} kW
                         </span>
                       </div>
-
-                      <span className="micro-label" style={{ display: 'block', marginBottom: '0.75rem' }}>
-                        {eq.floor}
-                      </span>
-
-                      <div className="panel-inset" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', padding: '0.5rem 0.75rem' }}>
-                        <div>
-                          <span className="metric-label" style={{ display: 'block' }}>Active kW</span>
-                          <div className="mono-data" style={{ fontSize: '1.15rem', fontWeight: 700, color: eqColor }}>
-                            {eq.active_kw} <span style={{ fontSize: '0.6875rem', fontWeight: 500 }}>kW</span>
-                          </div>
-                        </div>
-                        <div>
-                          <span className="metric-label" style={{ display: 'block' }}>Rated Capacity</span>
-                          <div className="mono-data" style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                            {eq.rated_kw} <span style={{ fontSize: '0.6875rem', fontWeight: 500 }}>kW</span>
-                          </div>
-                        </div>
+                      <div>
+                        <span className="metric-label" style={{ display: 'block' }}>Live draw</span>
+                        <span className="mono-data" style={{ fontSize: '1rem', fontWeight: 600, color: eqColor }}>
+                          {eq.active_w != null ? `${(eq.active_w / 1000).toFixed(2)} kW` : '—'}
+                        </span>
                       </div>
-                    </div>
-
-                    <div style={{ marginTop: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', fontSize: '0.6875rem' }}>
-                      <span style={{ color: 'var(--text-secondary)' }}>Power Factor: <span className="mono-data" style={{ fontWeight: 600 }}>{eq.powerFactor}</span></span>
-                      <span className="tag" style={{ background: eq.isAnomaly ? 'var(--accent-rose-subtle)' : 'var(--accent-amber-subtle)', color: eqColor, border: `1px solid ${eqColor}` }}>
-                        {eq.status}
-                      </span>
                     </div>
                   </div>
                 );
               })}
             </div>
+
+            {fac.equipment.length === 0 && (
+              <div style={{ padding: '0.8rem', color: 'var(--text-tertiary)', fontSize: '0.75rem' }}>
+                No metered equipment registered under this building yet.
+              </div>
+            )}
           </motion.div>
         ))}
       </div>

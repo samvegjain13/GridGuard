@@ -11,9 +11,24 @@ interface Props {
   readings: LiveReading[];
 }
 
+interface ApplianceCard {
+  meter_id: string;
+  name: string;
+  room: string;
+  power_w: number;
+  kwh_30d: number;
+  cost_inr: number;
+  pct: number;
+  running: boolean;
+}
+
+const TARIFF_INR_PER_KWH = 6.5;
+
 export default function ApplianceMeters({ readings }: Props) {
   const chartTokens = useChartTokens();
   const [buildingId, setBuildingId] = useState<string | null>(null);
+  const [cards, setCards] = useState<ApplianceCard[]>([]);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     api.get('/org/buildings').then((r) => {
@@ -25,22 +40,54 @@ export default function ApplianceMeters({ readings }: Props) {
   }, []);
 
   useEffect(() => {
-    if (buildingId) {
-      api.get(`/analytics/appliance-breakdown?building_id=${buildingId}&days=30`)
-        .catch(() => {});
-    }
-  }, [buildingId]);
+    if (!buildingId) return;
+    let cancelled = false;
+    Promise.all([
+      api.get('/meters'),
+      api.get(`/analytics/appliance-breakdown?building_id=${buildingId}&days=30`),
+    ]).then(([metersRes, breakdownRes]) => {
+      if (cancelled) return;
+      const meters = Array.isArray(metersRes.data) ? metersRes.data : (metersRes.data.items || []);
+      const appliances = meters.filter((m: any) => m.meter_type === 'appliance');
+      const rooms = new Map(
+        meters
+          .filter((m: any) => m.meter_type === 'room' && m.room_id)
+          .map((m: any): [string, string] => [m.room_id, m.label])
+      );
+      const breakdown = new Map(
+        ((breakdownRes.data.items || []) as any[]).map((it: any): [string, any] => [it.appliance_id, it])
+      );
 
-  const applianceReadings = readings.filter((r) => r.meter_type === 'appliance');
+      const cards: ApplianceCard[] = appliances.map((m: any) => {
+        const bd = m.appliance_id ? breakdown.get(m.appliance_id) : null;
+        const live = readings.find((r) => r.meter_id === m.id);
+        const kwh30 = bd?.energy_kwh ?? 0;
+        // "Running now": live draw is meaningful relative to the meter's own
+        // recent average (live W vs the 30-day average watts for this meter)
+        const avgW = kwh30 * 1000 / 720; // 30d of hours
+        const running = (live?.power_w ?? 0) > Math.max(2.0, avgW * 0.12);
+        const roomLabel = String(rooms.get(m.room_id) || '—').replace(/ Meter$/i, '');
+        return {
+          meter_id: m.id,
+          name: (m.label || 'Appliance').replace(/\s+CT$/i, ''),
+          room: roomLabel,
+          power_w: live?.power_w ?? 0,
+          kwh_30d: Number(kwh30.toFixed(1)),
+          cost_inr: Math.round(kwh30 * TARIFF_INR_PER_KWH),
+          pct: bd?.percentage ?? 0,
+          running,
+        };
+      });
+      setCards(cards);
+      setLoaded(true);
+    }).catch(() => setLoaded(true));
+    return () => { cancelled = true; };
+  }, [buildingId, readings]);
 
-  const defaultAppliances = [
-    { name: 'Split AC 1.5T (Master BR)', room: 'Master Bedroom', power_w: 1450, kwh_30d: 312, cost_inr: 2340, state: 'Cooling Active', tariffSlab: 'Slab 3' },
-    { name: 'Split AC 2.0T (Boardroom)', room: 'Executive Boardroom B', power_w: 1850, kwh_30d: 410, cost_inr: 3075, state: 'Vacancy Alert', isWastage: true },
-    { name: 'Server Inrow AC-02', room: 'Server Suite', power_w: 3450, kwh_30d: 980, cost_inr: 7350, state: 'Choked Condenser Anomaly', isAnomaly: true },
-    { name: 'Commercial Refrigerator', room: 'Pantry Hub', power_w: 480, kwh_30d: 144, cost_inr: 1080, state: 'Cyclic Normal' },
-    { name: 'Water Heater Geyser 25L', room: 'Guest Wing', power_w: 40, kwh_30d: 85, cost_inr: 637, state: 'Standby Off' },
-    { name: 'Workstation Pod Loops', room: 'Engineering Floor 2', power_w: 800, kwh_30d: 288, cost_inr: 2160, state: 'Normal Day Load' },
-  ];
+  const totalLive = cards.reduce((s, c) => s + c.power_w, 0);
+  const total30d = cards.reduce((s, c) => s + c.kwh_30d, 0);
+  const totalCost = Math.round(total30d * TARIFF_INR_PER_KWH);
+  const top = cards.length > 0 ? cards.reduce((a, b) => (b.kwh_30d > a.kwh_30d ? b : a)) : null;
 
   return (
     <div>
@@ -54,9 +101,9 @@ export default function ApplianceMeters({ readings }: Props) {
       {/* Summary Row */}
       <motion.div variants={itemVariants} style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
         <div className="panel" style={{ padding: '1.125rem' }}>
-          <span className="metric-label">Monitored Endpoints</span>
+          <span className="metric-label">Monitored appliances</span>
           <div className="mono-data" style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 4 }}>
-            {applianceReadings.length || 6} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>meters reporting</span>
+            {cards.length}
           </div>
           <span className="mono-data" style={{ fontSize: '0.71875rem', color: chartTokens.primary, fontWeight: 600, marginTop: 4, display: 'block' }}>
             Hardware model: ₹250/node
@@ -66,7 +113,7 @@ export default function ApplianceMeters({ readings }: Props) {
         <div className="panel" style={{ padding: '1.125rem' }}>
           <span className="metric-label">Total appliance load</span>
           <div className="mono-data" style={{ fontSize: '1.5rem', fontWeight: 600, color: chartTokens.secondary, marginTop: 4 }}>
-            {Math.round(applianceReadings.reduce((s, r) => s + r.power_w, 0) || 8070).toLocaleString()} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>Watts</span>
+            {Math.round(totalLive).toLocaleString()} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>Watts</span>
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
             Sum of individual branch circuits
@@ -76,21 +123,27 @@ export default function ApplianceMeters({ readings }: Props) {
         <div className="panel" style={{ padding: '1.125rem' }}>
           <span className="metric-label">30-day appliance cost</span>
           <div className="mono-data" style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--text-primary)', marginTop: 4 }}>
-            ₹16,642
+            ₹{totalCost.toLocaleString()}
           </div>
           <span className="mono-data" style={{ fontSize: '0.71875rem', color: chartTokens.primary, fontWeight: 600, marginTop: 4, display: 'block' }}>
-            ₹7.50 / kWh blended tariff
+            ₹{TARIFF_INR_PER_KWH.toFixed(2)} / kWh blended tariff
           </span>
         </div>
 
         <div className="panel" style={{ padding: '1.125rem' }}>
-          <span className="metric-label">Identified Avoidable Burn</span>
-          <div className="mono-data" style={{ fontSize: '1.5rem', fontWeight: 600, color: chartTokens.danger, marginTop: 4 }}>
-            ₹5,315 <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>/ mo</span>
-          </div>
-          <span style={{ fontSize: '0.71875rem', color: chartTokens.danger, fontWeight: 600, marginTop: 4, display: 'block' }}>
-            Boardroom + Server Choke Anomaly
-          </span>
+          <span className="metric-label">Largest consumer</span>
+          {top ? (
+            <>
+              <div className="mono-data" style={{ fontSize: '1.5rem', fontWeight: 600, color: chartTokens.danger, marginTop: 4 }}>
+                {top.pct.toFixed(0)}<span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>% of load</span>
+              </div>
+              <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
+                {top.name} · {top.kwh_30d} kWh / 30d
+              </span>
+            </>
+          ) : (
+            <span style={{ fontSize: '0.85rem', color: 'var(--text-tertiary)', display: 'block', marginTop: 8 }}>—</span>
+          )}
         </div>
       </motion.div>
 
@@ -106,18 +159,26 @@ export default function ApplianceMeters({ readings }: Props) {
               Non-invasive current transformer readings updating on the 30-second simulator cycle
             </span>
           </div>
-          <span className="mono-data" style={{ fontSize: '0.625rem', color: chartTokens.primary, fontWeight: 600, letterSpacing: '0.1em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <span className="live-dot live-dot--amber" style={{ width: 6, height: 6 }} /> TOTALS VERIFIED
-          </span>
+          {cards.length > 0 && (
+            <span className="mono-data" style={{ fontSize: '0.625rem', color: chartTokens.primary, fontWeight: 600, letterSpacing: '0.1em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <span className="live-dot live-dot--amber" style={{ width: 6, height: 6 }} /> LIVE · 30S
+            </span>
+          )}
         </div>
 
+        {loaded && cards.length === 0 && (
+          <div style={{ padding: '1rem', color: 'var(--text-tertiary)', fontSize: '0.78125rem' }}>
+            No appliance meters found for this building.
+          </div>
+        )}
+
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1rem' }}>
-          {defaultAppliances.map((app, idx) => {
-            const statusColor = app.isAnomaly ? chartTokens.danger : app.isWastage ? chartTokens.warning : chartTokens.primary;
+          {cards.map((app, idx) => {
+            const statusColor = app.running ? chartTokens.primary : chartTokens.secondary;
 
             return (
               <div
-                key={idx}
+                key={app.meter_id}
                 className="panel-elevated"
                 style={{
                   padding: '1.25rem',
@@ -140,12 +201,12 @@ export default function ApplianceMeters({ readings }: Props) {
                     <span
                       className="tag"
                       style={{
-                        background: app.isAnomaly ? 'var(--accent-rose-subtle)' : app.isWastage ? 'var(--accent-amber-subtle)' : 'var(--brand-primary-subtle)',
+                        background: app.running ? 'var(--brand-primary-subtle)' : 'var(--bg-inset)',
                         color: statusColor,
                         flexShrink: 0,
                       }}
                     >
-                      {app.state}
+                      {app.running ? 'Running now' : 'Idle'}
                     </span>
                   </div>
 
@@ -153,7 +214,7 @@ export default function ApplianceMeters({ readings }: Props) {
                     <div>
                       <span className="metric-label" style={{ display: 'block' }}>Active Demand</span>
                       <span className="mono-data" style={{ fontSize: '1.2rem', fontWeight: 600, color: statusColor }}>
-                        {app.power_w.toLocaleString()} <span style={{ fontSize: '0.6875rem', fontWeight: 500, color: 'var(--text-tertiary)' }}>W</span>
+                        {Math.round(app.power_w).toLocaleString()} <span style={{ fontSize: '0.6875rem', fontWeight: 500, color: 'var(--text-tertiary)' }}>W</span>
                       </span>
                     </div>
                     <div>
@@ -168,7 +229,7 @@ export default function ApplianceMeters({ readings }: Props) {
                 <div style={{ marginTop: '0.875rem', paddingTop: '0.65rem', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.71875rem' }}>
                   <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--text-tertiary)', letterSpacing: '0.08em' }}>30-DAY ENERGY: {app.kwh_30d} kWh</span>
                   <span className="mono-data" style={{ fontSize: '0.625rem', color: chartTokens.secondary, fontWeight: 600, letterSpacing: '0.1em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <span className="live-dot" style={{ width: 5, height: 5 }} /> 30s STREAM
+                    <span className="live-dot" style={{ width: 5, height: 5 }} /> 30S STREAM
                   </span>
                 </div>
               </div>
