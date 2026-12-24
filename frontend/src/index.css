@@ -10,18 +10,18 @@
 @layer base {
   :root,
   [data-theme="dark"] {
-    /* Surfaces — graphite ink with a cold undertone */
-    --bg-base: #0a0c10;
-    --bg-surface: #10131a;
-    --bg-surface-elevated: #161a22;
-    --bg-surface-hover: #1c212b;
-    --bg-glass: rgba(13, 16, 22, 0.86);
-    --bg-inset: #0d1016;
+    /* Surfaces — warm graphite ink with clear level separation */
+    --bg-base: #08090c;
+    --bg-surface: #13151b;
+    --bg-surface-elevated: #1a1d26;
+    --bg-surface-hover: #22262f;
+    --bg-glass: rgba(15, 17, 22, 0.88);
+    --bg-inset: #0c0e13;
 
     /* Hairlines */
-    --border-subtle: #1e2430;
-    --border-muted: #2a3140;
-    --border-accent: rgba(255, 176, 32, 0.32);
+    --border-subtle: #262b36;
+    --border-muted: #333a49;
+    --border-accent: rgba(255, 176, 32, 0.38);
 
     /* Type */
     --text-primary: #e9ecf2;
@@ -68,14 +68,14 @@
     --chart-tooltip-text: #e9ecf2;
 
     /* Elevation */
-    --panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(0, 0, 0, 0.12);
-    --panel-shadow-elevated: 0 12px 32px -8px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+    --panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.028);
+    --panel-shadow-elevated: 0 14px 34px -8px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.045);
     --glow-amber: 0 0 24px rgba(255, 176, 32, 0.16);
 
     /* Blueprint canvas */
-    --grid-line: rgba(154, 163, 178, 0.045);
-    --grid-line-strong: rgba(154, 163, 178, 0.08);
-    --canvas-glow: radial-gradient(1100px 420px at 72% -8%, rgba(255, 176, 32, 0.055), transparent 70%);
+    --grid-line: rgba(154, 163, 178, 0.065);
+    --grid-line-strong: rgba(154, 163, 178, 0.11);
+    --canvas-glow: radial-gradient(1100px 460px at 72% -8%, rgba(255, 176, 32, 0.085), transparent 70%);
 
     /* Type stacks */
     --font-display: "Archivo", "Inter", system-ui, sans-serif;
