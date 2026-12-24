@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -29,6 +29,7 @@ const EnterpriseDashboard = lazy(() => import('./pages/EnterpriseDashboard'));
 const EnterpriseBuildings = lazy(() => import('./pages/EnterpriseBuildings'));
 const EnterpriseFloorZones = lazy(() => import('./pages/EnterpriseFloorZones'));
 const EnterpriseEquipment = lazy(() => import('./pages/EnterpriseEquipment'));
+const FacilityAnomaliesPage = lazy(() => import('./pages/FacilityAnomalies'));
 const EnterpriseForecast = lazy(() => import('./pages/EnterpriseForecast'));
 const EnterpriseReports = lazy(() => import('./pages/EnterpriseReports'));
 const EnterpriseTeam = lazy(() => import('./pages/EnterpriseTeam'));
@@ -36,6 +37,7 @@ const EnergyScorePage = lazy(() => import('./pages/EnergyScorePage'));
 const AlertsPage = lazy(() => import('./pages/AlertsPage'));
 const BenchmarksPage = lazy(() => import('./pages/BenchmarksPage'));
 const SubscriptionPage = lazy(() => import('./pages/SubscriptionPage'));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
 function RouteFallback() {
   return (
@@ -90,6 +92,7 @@ function DashboardRouter() {
         <Route path="buildings" element={<EnterpriseBuildings />} />
         <Route path="floormap" element={<EnterpriseFloorZones />} />
         <Route path="equipment" element={<EnterpriseEquipment />} />
+        <Route path="anomalies" element={<FacilityAnomaliesPage />} />
         <Route path="forecast" element={<EnterpriseForecast />} />
         <Route path="benchmarks" element={<BenchmarksPage />} />
         <Route path="energy-score" element={<EnergyScorePage />} />
@@ -99,7 +102,7 @@ function DashboardRouter() {
         {/* Shared: plan management on every tier */}
         <Route path="subscription" element={<SubscriptionPage />} />
 
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
       <SimulatorToolbar />
     </DashboardLayout>
@@ -125,7 +128,7 @@ export default function App() {
                   </ProtectedRoute>
                 }
               />
-              <Route path="*" element={<Navigate to="/" replace />} />
+              <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </Suspense>
         </AuthProvider>

@@ -25,3 +25,6 @@ data/
 # ── OS / editor ──────────────────────────────────────────────
 .DS_Store
 Thumbs.db
+backend/gridguard.db-journal
+backend/gridguard.db-wal
+backend/gridguard.db-shm

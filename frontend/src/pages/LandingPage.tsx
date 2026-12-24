@@ -247,13 +247,14 @@ export default function LandingPage() {
                 See how it works
               </Link>
             </div>
-            <div style={{ display: 'flex', gap: '1.8rem', marginTop: '2.2rem', flexWrap: 'wrap' }}>
+            {/* Stat strip — equal columns so the spacing reads even */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, auto)', gap: '1.6rem', marginTop: '2.2rem', justifyContent: 'start' }}>
               {[
                 ['30 s', 'live update speed'],
                 ['DETECT → OPTIMIZE', 'the full picture'],
                 ['From ₹50/mo', 'no hidden fees'],
               ].map(([v, l]) => (
-                <div key={l}>
+                <div key={l} style={{ minWidth: 110 }}>
                   <div className="mono-data" style={{ fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-primary)' }}>{v}</div>
                   <div style={{ fontSize: '0.71875rem', color: 'var(--text-tertiary)', marginTop: 2 }}>{l}</div>
                 </div>
@@ -261,13 +262,31 @@ export default function LandingPage() {
             </div>
           </motion.div>
 
+          {/* Deliberate amber backing card — a visible offset along the full
+              bottom-right edge, not an accidental sliver. */}
           <motion.div
             initial={{ opacity: 0, y: 26 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.65, ease: EASE, delay: 0.15 }}
-            className="panel-elevated corner-ticks scan-sweep"
-            style={{ padding: '1.25rem 1.25rem 0.9rem' }}
+            style={{ position: 'relative' }}
           >
+            <div
+              aria-hidden
+              style={{
+                position: 'absolute',
+                top: 14,
+                left: 14,
+                right: -14,
+                bottom: -14,
+                background: 'var(--brand-primary-subtle)',
+                border: '1px solid var(--border-accent)',
+                borderRadius: 'var(--radius-lg)',
+              }}
+            />
+            <div
+              className="panel-elevated corner-ticks scan-sweep"
+              style={{ position: 'relative', padding: '1.25rem 1.25rem 0.9rem' }}
+            >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem' }}>
               <span className="micro-label">Network load · 24h</span>
               <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--brand-primary)', letterSpacing: '0.1em' }}>PEAK 18:40</span>
@@ -284,6 +303,7 @@ export default function LandingPage() {
                   <div className="mono-data" style={{ fontSize: '0.95rem', fontWeight: 600, marginTop: 2 }}>{v}</div>
                 </div>
               ))}
+            </div>
             </div>
           </motion.div>
         </div>

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, Line, Html } from '@react-three/drei';
+import { useEffect, useMemo, useRef, useLayoutEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { OrbitControls, Line } from '@react-three/drei';
 import * as THREE from 'three';
 import { useTheme } from '../../context/ThemeContext';
 
@@ -30,6 +31,103 @@ function Appear({ show, delay = 0, children }: { show: boolean; delay?: number; 
     }
   });
   return <group ref={ref} scale={0.001}>{children}</group>;
+}
+
+/**
+ * 3D-anchored HTML label, projected into the canvas wrapper each frame.
+ * Replaces drei's <Html>: drei unmounts its separate ReactDOM root
+ * SYNCHRONOUSLY inside a layout-effect cleanup, which React 19 flags with
+ * "Attempted to synchronously unmount a root while React was already
+ * rendering" — once per label on tour exit. Here the unmount is deferred
+ * out of the render/commit phases entirely.
+ */
+function HtmlLabel({
+  position,
+  distanceFactor,
+  zIndexRange = [16777271, 0],
+  style,
+  children,
+}: {
+  position: [number, number, number];
+  /** Accepted for drei-<Html> parity; this component always centers. */
+  center?: boolean;
+  distanceFactor?: number;
+  zIndexRange?: [number, number];
+  style?: React.CSSProperties;
+  children: React.ReactNode;
+}) {
+  const group = useRef<THREE.Group>(null);
+  const el = useMemo(() => {
+    const node = document.createElement('div');
+    node.style.cssText = 'position:absolute;top:0;left:0;transform-origin:0 0;';
+    return node;
+  }, []);
+  const rootRef = useRef<{ unmount: () => void; render: (node: React.ReactNode) => void } | null>(null);
+  const { camera, gl, size } = useThree();
+  const scratch = useMemo(() => new THREE.Vector3(), []);
+
+  // Mount the overlay root; DEFER the unmount out of React's render/commit.
+  // StrictMode double-invokes effects: the epoch guard re-adopts the same
+  // root on the remount and only tears down on a real unmount.
+  useLayoutEffect(() => {
+    const elAny = el as any;
+    let root = elAny.__ggRoot;
+    if (!root) {
+      root = createRoot(el);
+      elAny.__ggRoot = root;
+    }
+    rootRef.current = root;
+    elAny.__ggEpoch = (elAny.__ggEpoch || 0) + 1;
+    const epoch = elAny.__ggEpoch;
+    root.render(<div style={{ position: 'absolute', transform: 'translate(-50%, -50%)', ...style }}>{children}</div>);
+    const container = gl.domElement.parentNode;
+    container?.appendChild(el);
+    return () => {
+      rootRef.current = null;
+      const node = el;
+      const r = root;
+      setTimeout(() => {
+        if (node && (node as any).__ggEpoch === epoch) {
+          node.remove();
+          r.unmount();
+          delete (node as any).__ggRoot;
+        }
+      }, 0);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [el, gl]);
+
+  // Keep the overlay content in sync with props/state.
+  useEffect(() => {
+    rootRef.current?.render(<div style={{ position: 'absolute', transform: 'translate(-50%, -50%)', ...style }}>{children}</div>);
+  });
+
+  // Passive cleanup — safe under React 19 (no root.unmount involved).
+  useEffect(() => {
+    const container = gl.domElement.parentNode;
+    if (!container?.contains(el)) container?.appendChild(el);
+    return () => {};
+  }, [el, gl]);
+
+  useFrame(() => {
+    if (!group.current) return;
+    group.current.getWorldPosition(scratch);
+    scratch.project(camera);
+    const x = (scratch.x * 0.5 + 0.5) * size.width;
+    const y = (-scratch.y * 0.5 + 0.5) * size.height;
+    let transform = `translate3d(${x}px,${y}px,0)`;
+    if (distanceFactor !== undefined && (camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+      const camPos = (camera as THREE.PerspectiveCamera).position;
+      const vFOV = ((camera as THREE.PerspectiveCamera).fov * Math.PI) / 180;
+      const dist = Math.max(0.001, scratch.setFromMatrixPosition(group.current.matrixWorld).distanceTo(camPos));
+      const scale = distanceFactor / (2 * Math.tan(vFOV / 2) * dist);
+      transform += ` scale(${scale})`;
+    }
+    el.style.transform = transform;
+    el.style.zIndex = String(Math.round(zIndexRange[0]));
+  });
+
+  return <group ref={group} position={position} />;
 }
 
 /* Bobbing + pulsing helpers */
@@ -133,7 +231,7 @@ function Room3D({ room, x, z, dark, stage, tier, show }: {
 
       {/* One compact chip per room: name + appliance list */}
       <Appear show={show} delay={350}>
-        <Html position={[0, 0, ROOM_D / 2 + 0.12]} center distanceFactor={6} zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+        <HtmlLabel position={[0, 0, ROOM_D / 2 + 0.12]} center distanceFactor={6} zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
           <div
             style={{
               background: dark ? 'rgba(16, 19, 26, 0.93)' : 'rgba(251, 250, 246, 0.95)',
@@ -153,7 +251,7 @@ function Room3D({ room, x, z, dark, stage, tier, show }: {
               </div>
             ))}
           </div>
-        </Html>
+        </HtmlLabel>
       </Appear>
     </group>
   );
@@ -205,11 +303,11 @@ function Building3D({ building, offsetX, dark, stage, tier, show }: {
             {/* Floor label (enterprise) */}
             {tier === 'ENTERPRISE' && (
               <Appear show={show} delay={fi * 220 + 150}>
-                <Html position={[-bW / 2 - 0.05, y + 0.15, bD / 2]} center distanceFactor={11} zIndexRange={[15, 0]} style={{ pointerEvents: 'none' }}>
+                <HtmlLabel position={[-bW / 2 - 0.05, y + 0.15, bD / 2]} center distanceFactor={11} zIndexRange={[15, 0]} style={{ pointerEvents: 'none' }}>
                   <div style={{ fontFamily: 'IBM Plex Mono, monospace', fontSize: 8, letterSpacing: 1.2, color: dark ? '#66707f' : '#7e8593', whiteSpace: 'nowrap' }}>
                     {floor.name.toUpperCase()}
                   </div>
-                </Html>
+                </HtmlLabel>
               </Appear>
             )}
           </group>
@@ -226,14 +324,14 @@ function Building3D({ building, offsetX, dark, stage, tier, show }: {
 
       {/* Building name */}
       <Appear show={show} delay={350}>
-        <Html position={[0, bH + 0.32, 0]} center distanceFactor={11} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
+        <HtmlLabel position={[0, bH + 0.32, 0]} center distanceFactor={11} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
           <div style={{
             fontFamily: 'Archivo, sans-serif', fontSize: 11.5, fontWeight: 700,
             color: dark ? '#e9ecf2' : '#191c22', whiteSpace: 'nowrap',
           }}>
             {building.name}
           </div>
-        </Html>
+        </HtmlLabel>
       </Appear>
 
       {/* Main/building meter — the GridGuard device */}
@@ -253,7 +351,7 @@ function Building3D({ building, offsetX, dark, stage, tier, show }: {
               <meshBasicMaterial color={dark ? '#ffb020' : '#b4690e'} transparent opacity={0.14} />
             </mesh>
           )}
-          <Html position={[0, 0.62, 0]} center distanceFactor={10} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
+          <HtmlLabel position={[0, 0.62, 0]} center distanceFactor={10} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
             <div style={{
               fontFamily: 'IBM Plex Mono, monospace', fontSize: 8.5, fontWeight: 600, letterSpacing: 0.5,
               color: dark ? '#ffb020' : '#a85f0b', whiteSpace: 'nowrap',
@@ -264,7 +362,7 @@ function Building3D({ building, offsetX, dark, stage, tier, show }: {
               {tier === 'ENTERPRISE' ? 'BUILDING METER' : 'GRIDGUARD UNIT'}
               {stage >= 1 ? ' · 30s' : ''}
             </div>
-          </Html>
+          </HtmlLabel>
         </group>
       </Appear>
 
@@ -354,7 +452,7 @@ export default function Twin3D({ buildings, tier, stage }: { buildings: Building
                 <meshBasicMaterial color={dark ? '#ffb020' : '#b4690e'} transparent opacity={0.12} />
               </mesh>
               {stage >= 2 && (
-                <Html position={[0, 0.95, 0]} center distanceFactor={10} zIndexRange={[25, 0]} style={{ pointerEvents: 'none' }}>
+                <HtmlLabel position={[0, 0.95, 0]} center distanceFactor={10} zIndexRange={[25, 0]} style={{ pointerEvents: 'none' }}>
                   <div style={{
                     fontFamily: 'IBM Plex Mono, monospace', fontSize: 9, fontWeight: 600,
                     color: dark ? (stage >= 3 ? '#ffb020' : '#9aa3b2') : (stage >= 3 ? '#a85f0b' : '#7e8593'),
@@ -365,7 +463,7 @@ export default function Twin3D({ buildings, tier, stage }: { buildings: Building
                   }}>
                     {stage >= 3 ? 'GRIDGUARD CLOUD · LIVE' : 'GRIDGUARD CLOUD · WAITING'}
                   </div>
-                </Html>
+                </HtmlLabel>
               )}
             </group>
           </Bob>

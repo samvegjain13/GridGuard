@@ -6,6 +6,8 @@ import api from '../api/client';
 import PageHeader from '../components/ui/PageHeader';
 import { itemVariants } from '../components/ui/PageTransition';
 import { useChartTokens } from '../hooks/useChartTokens';
+import HourlyForecastPanel from '../components/HourlyForecastPanel';
+import InfoTip from '../components/ui/InfoTip';
 
 function ForecastTooltip({ active, payload, label }: any) {
   if (!active || !payload || payload.length === 0) return null;
@@ -29,6 +31,7 @@ export default function EnterpriseForecast() {
   const chartTokens = useChartTokens();
   const [forecast, setForecast] = useState<any>(null);
   const [meterId, setMeterId] = useState<string | null>(null);
+  const [tab, setTab] = useState<'daily' | 'hourly'>('daily');
 
   useEffect(() => {
     api.get('/meters').then((r) => {
@@ -49,6 +52,8 @@ export default function EnterpriseForecast() {
   const points = forecast?.points || [];
   const metrics = forecast?.model_info?.eval_metrics || {};
   const mape = typeof metrics.mape_percent === 'number' ? metrics.mape_percent : null;
+  const wape = typeof metrics.wape_percent === 'number' ? metrics.wape_percent : null;
+  const regimeChange = metrics.regime_change || {};
   const peakPoint = points.length > 0
     ? points.reduce((best: any, p: any) => ((p.predicted_kwh ?? 0) > (best.predicted_kwh ?? 0) ? p : best), points[0])
     : null;
@@ -70,6 +75,52 @@ export default function EnterpriseForecast() {
         }
       />
 
+      {/* Regime-change notice — plain language, shown when the backtest
+          detected a level shift and forecasts use the newer pattern */}
+      {regimeChange.detected && regimeChange.change_date && (
+        <div style={{
+          background: 'var(--accent-amber-subtle)', border: '1px solid var(--accent-amber)',
+          borderRadius: 'var(--radius-md)', padding: '0.8rem 1rem', marginBottom: '1.2rem',
+          display: 'flex', alignItems: 'center', gap: '0.6rem',
+        }}>
+          <span style={{ fontSize: '0.78125rem', color: 'var(--text-primary)' }}>
+            This building's usage pattern changed on <strong>{regimeChange.change_date}</strong>, so
+            forecasts are based on the newer pattern.
+          </span>
+        </div>
+      )}
+
+      {/* Horizon tabs */}
+      <div style={{ display: 'flex', gap: '0.3rem', background: 'var(--bg-inset)', padding: '0.25rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)', marginBottom: '1.4rem', width: 'fit-content' }}>
+        {([
+          { key: 'daily', label: '7-Day Energy' },
+          { key: 'hourly', label: 'Hourly & Peak' },
+        ] as const).map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setTab(t.key)}
+            className="btn-ghost"
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: '0.6875rem',
+              fontWeight: tab === t.key ? 600 : 500,
+              letterSpacing: '0.04em',
+              padding: '0.35rem 0.9rem',
+              borderRadius: 'var(--radius-sm)',
+              background: tab === t.key ? 'var(--bg-surface)' : 'transparent',
+              color: tab === t.key ? 'var(--brand-primary)' : 'var(--text-secondary)',
+              border: tab === t.key ? '1px solid var(--border-muted)' : '1px solid transparent',
+              cursor: 'pointer',
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'hourly' && <HourlyForecastPanel meterId={meterId} />}
+
+      {tab === 'daily' && (<>
       {/* Model Parameter Summary Strip */}
       <motion.div variants={itemVariants} style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
@@ -97,14 +148,22 @@ export default function EnterpriseForecast() {
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
-          <span className="metric-label">Predictive Accuracy (MAPE)</span>
+          <span className="metric-label">
+            Predictive Accuracy (WAPE)
+            <InfoTip text="WAPE = the model's average error as a share of your actual load, measured by replaying past weeks it wasn't trained on (a backtest)." />
+          </span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--brand-primary)', marginTop: 6 }}>
-            {mape !== null && mape < 100 ? `${mape.toFixed(1)}%` : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+            {wape !== null && wape < 100 ? `${wape.toFixed(1)}%` : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
               {forecast?.model_info?.eval_metrics?.backtest_folds
                 ? `${forecast.model_info.eval_metrics.backtest_folds}-fold backtest`
                 : 'holdout'}
             </span>
           </div>
+          {mape !== null && mape < 100 && (
+            <span style={{ fontSize: '0.71875rem', color: 'var(--text-tertiary)', marginTop: 2, display: 'block' }}>
+              MAPE {mape.toFixed(1)}% (per-day errors can look larger on quiet days)
+            </span>
+          )}
           {(() => {
             const em = forecast?.model_info?.eval_metrics || {};
             const rel = em.reliability;
@@ -113,17 +172,21 @@ export default function EnterpriseForecast() {
             }
             const tone = rel === 'stable' ? 'var(--accent-emerald)' : rel === 'moderate' ? 'var(--accent-amber)' : 'var(--accent-rose)';
             const cov = em.ci_coverage_pct != null ? ` · band covers ${em.ci_coverage_pct}% in backtest` : '';
+            const worstMetric = em.worst_fold_wape_percent != null ? em.worst_fold_wape_percent : em.worst_fold_mape_percent;
             return (
               <span style={{ fontSize: '0.71875rem', marginTop: 4, display: 'block' }}>
                 <span style={{ color: tone, fontWeight: 600, textTransform: 'capitalize' }}>{rel}</span>
-                <span style={{ color: 'var(--text-secondary)' }}> — worst week {em.worst_fold_mape_percent}% off{cov}</span>
+                <span style={{ color: 'var(--text-secondary)' }}> — worst week {worstMetric}% off{cov}</span>
               </span>
             );
           })()}
         </div>
 
         <div className="panel-interactive" style={{ padding: '1.125rem' }}>
-          <span className="metric-label">Predicted peak day</span>
+          <span className="metric-label">
+            Predicted peak day
+            <InfoTip text="The forecast day with the highest expected energy — peak penalties are based on these maxima, so flattening this day saves money." />
+          </span>
           <div className="mono-data" style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--accent-amber)', marginTop: 6 }}>
             {peakPoint ? Math.round(peakPoint.predicted_kwh).toLocaleString() : '—'} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>kWh</span>
           </div>
@@ -194,6 +257,7 @@ export default function EnterpriseForecast() {
           )}
         </div>
       </motion.div>
+      </>)}
     </div>
   );
 }

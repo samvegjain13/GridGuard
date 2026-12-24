@@ -6,10 +6,17 @@ hour of the day it stores the average kWh and the natural variation (std).
 Current behavior is then scored against that profile hour by hour (z-scores),
 so "unusual" means unusual *for this specific meter* — not a generic threshold.
 
+Partial-day guard: days with less than ~80% of their 24 hourly buckets
+present (live-fill boundaries, backend downtime, import seams) are excluded
+from BOTH the profile window and the scored-day comparison — a half-recorded
+day would drag the learned averages toward nonsense. `days_used` reports the
+complete days the fingerprint actually learned from.
+
 Applies to households, rooms, appliances or whole buildings: anything with a
 meter id.
 """
 
+import math
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -20,6 +27,7 @@ from app.models.power_reading import PowerReading
 WINDOW_DAYS = 28
 STD_FLOOR = 0.02  # kWh — quiet hours would divide by ~0 otherwise
 Z_FLAG = 2.0      # |z| above this is flagged as unusual
+MIN_BUCKET_COVERAGE = 0.8  # a day needs >= 80% of its 24 hourly buckets
 
 
 class FingerprintService:
@@ -40,21 +48,41 @@ class FingerprintService:
             key = (dt.strftime("%Y-%m-%d"), dt.hour)
             buckets[key] = buckets.get(key, 0.0) + float(kwh)
 
-        # Fingerprint: average + std per hour-of-day across all observed days
-        per_hour: dict[int, list[float]] = {h: [] for h in range(24)}
-        for (day, hour), kwh in buckets.items():
-            per_hour[hour].append(kwh)
+        # ---- Partial-day guard ----
+        # A day counts as complete when >= 80% of its 24 hourly buckets are
+        # present. Today (days_ago=0) is inherently partial and only ever
+        # scored through the elapsed-hours guard below — it enters the
+        # profile only if it happens to reach the completeness threshold.
+        min_hours = math.ceil(MIN_BUCKET_COVERAGE * 24)
+        hours_with_data: dict[str, set[int]] = {}
+        for (day, hour) in buckets:
+            hours_with_data.setdefault(day, set()).add(hour)
+        complete_days = {
+            day for day, hours in hours_with_data.items()
+            if len(hours) >= min_hours
+        }
+        days_used = len(complete_days)
 
         days_observed = len({day for day, _ in buckets})
-        if days_observed < 7:
+        if days_used < 7:
             return {
                 "ready": False,
-                "reason": f"Only {days_observed} days of history — a fingerprint needs at least 7.",
+                "reason": (
+                    f"Only {days_used} complete days of history (of {days_observed} seen) — "
+                    "a fingerprint needs at least 7 complete days."
+                ),
                 "profile": [], "day": [], "deviations": [],
                 "day_total_kwh": 0.0, "expected_total_kwh": 0.0, "delta_pct": None,
-                "flagged_hours": 0, "window_days": WINDOW_DAYS, "days_observed": days_observed,
+                "flagged_hours": 0, "window_days": WINDOW_DAYS,
+                "days_observed": days_observed, "days_used": days_used,
                 "checked_at": now.isoformat(), "is_simulated": True,
             }
+
+        # Fingerprint: average + std per hour-of-day across COMPLETE days only
+        per_hour: dict[int, list[float]] = {h: [] for h in range(24)}
+        for (day, hour), kwh in buckets.items():
+            if day in complete_days:
+                per_hour[hour].append(kwh)
 
         profile = []
         for h in range(24):
@@ -74,6 +102,27 @@ class FingerprintService:
         for h in range(24):
             kwh = buckets.get((target_date, h))
             day.append({"hour": h, "kwh": round(kwh, 4) if kwh is not None else None})
+
+        # Scored-day completeness: for past days, an incomplete record makes
+        # the comparison noisy — refuse to score it rather than fabricate a
+        # delta. For today (days_ago=0) the elapsed-hours guard below already
+        # handles partialness exactly as before.
+        target_hours = len(hours_with_data.get(target_date, set()))
+        target_complete = target_hours >= min_hours
+        if days_ago > 0 and not target_complete:
+            return {
+                "ready": False,
+                "reason": (
+                    f"The requested day's record is incomplete ({target_hours} of 24 hours "
+                    f"present) — a fingerprint comparison needs at least "
+                    f"{int(MIN_BUCKET_COVERAGE * 100)}% of the day."
+                ),
+                "profile": profile, "day": day, "deviations": [],
+                "day_total_kwh": 0.0, "expected_total_kwh": 0.0, "delta_pct": None,
+                "flagged_hours": 0, "window_days": WINDOW_DAYS,
+                "days_observed": days_observed, "days_used": days_used,
+                "checked_at": now.isoformat(), "is_simulated": True,
+            }
 
         # Deviation scoring — for today (days_ago=0) only elapsed hours are
         # compared, otherwise a partial day always looks like massive savings.
@@ -119,6 +168,7 @@ class FingerprintService:
             "flagged_hours": flagged,
             "window_days": WINDOW_DAYS,
             "days_observed": days_observed,
+            "days_used": days_used,
             "checked_at": now.isoformat(),
             "is_simulated": True,
         }

@@ -23,6 +23,21 @@ from app.services.ghost_detector import GhostConsumptionDetector
 CARBON_FACTOR = 0.82  # kg CO2e per kWh — India grid emission factor
 
 
+def _in(n: float) -> str:
+    """Indian digit grouping (10,18,046) — the app's display standard."""
+    s = str(int(round(n)))
+    if len(s) <= 3:
+        return s
+    head, tail = s[:-3], s[-3:]
+    parts = []
+    while len(head) > 2:
+        parts.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        parts.insert(0, head)
+    return ",".join(parts + [tail])
+
+
 class OrgReportsService:
     @staticmethod
     async def compute(db: AsyncSession, user: User) -> dict:
@@ -106,7 +121,7 @@ class OrgReportsService:
             "title": "Organization Energy & Emissions Summary",
             "period": period_label,
             "metrics": [
-                ["Total verified energy", f"{round(total_kwh):,} kWh"],
+                ["Total verified energy", f"{_in(total_kwh)} kWh"],
                 ["Scope 2 emissions", f"{co2e_tonnes} tCO₂e"],
                 ["Average EUI", f"{avg_eui} kWh/m²"],
             ],

@@ -8,6 +8,8 @@ from app.models import *  # noqa
 from app.simulator.recovery import WALRecoveryService
 from app.simulator.engine import simulator_engine
 from app.seed.run import seed_demo_data
+from app.services.demo_time import catch_up_demo_time
+from app.database import AsyncSessionLocal
 from app.routers import (
     health,
     auth,
@@ -34,11 +36,20 @@ async def lifespan(app: FastAPI):
     # 2. Recover any uncommitted WAL batches from previous crash BEFORE starting simulator
     await WALRecoveryService.recover_pending_batches()
 
-    # 3. Seed demo environment if in demo/dev mode
+    # 3. Slide the demo timeline forward after downtime (demo/dev only): the
+    #    seeded history + live ticks end at the previous shutdown, and without
+    #    this every "today / last-24h / trailing chart day" renders zeros.
+    if settings.GRIDGUARD_ENV in ("demo", "development"):
+        async with AsyncSessionLocal() as db:
+            result = await catch_up_demo_time(db)
+            if not result.get("shifted") and result.get("reason") not in ("no readings", "fresh enough"):
+                logger.info("Demo time catch-up skipped: %s", result.get("reason"))
+
+    # 4. Seed demo environment if in demo/dev mode
     if settings.GRIDGUARD_ENV in ("demo", "development"):
         await seed_demo_data()
 
-    # 4. Auto-start simulator if configured
+    # 5. Auto-start simulator if configured
     if settings.SIMULATOR_AUTO_START and settings.GRIDGUARD_ENV != "testing":
         await simulator_engine.start()
 

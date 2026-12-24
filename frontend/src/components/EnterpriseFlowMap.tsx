@@ -321,7 +321,7 @@ export default function EnterpriseFlowMap({ readings }: Props) {
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.71875rem', color: 'var(--text-secondary)' }}>
-                      <span>{bld.floors?.length || 2} metered floors</span>
+                      <span>{bld.floors?.length || 2} metered {(bld.floors?.length || 2) === 1 ? 'floor' : 'floors'}</span>
                       <span className="mono-data" style={{ fontSize: '0.625rem', color: 'var(--signal)', letterSpacing: '0.06em' }}>
                         INTENSITY {eui} W/M²
                       </span>
@@ -378,7 +378,7 @@ export default function EnterpriseFlowMap({ readings }: Props) {
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.71875rem', color: 'var(--text-secondary)' }}>
-                      <span>{flr.rooms?.length || 2} functional zones</span>
+                      <span>{flr.rooms?.length || 2} functional {(flr.rooms?.length || 2) === 1 ? 'zone' : 'zones'}</span>
                       <span className="mono-data" style={{ fontSize: '0.5625rem', color: 'var(--accent-emerald)', letterSpacing: '0.1em' }}>METERED ✓</span>
                     </div>
                   </motion.div>

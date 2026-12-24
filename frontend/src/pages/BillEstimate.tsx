@@ -46,6 +46,7 @@ export default function BillEstimate({ readings }: { readings: LiveReading[] }) 
           unit="kWh"
           tone="cyan"
           subtext={`${bill.days_elapsed} days recorded`}
+          info="Energy recorded by your own meter since the billing cycle started."
         />
         <StatCard
           label="Projected Total Energy"
@@ -53,12 +54,14 @@ export default function BillEstimate({ readings }: { readings: LiveReading[] }) 
           unit="kWh"
           tone="default"
           subtext="Month-end forecast"
+          info="Usage so far, continued at the same daily rate through month end."
         />
         <StatCard
           label="Accrued Cost to Date"
           value={`₹${bill.current_cost_inr.toLocaleString()}`}
           tone="emerald"
           subtext="Actual accrued expense"
+          info="Accrued energy × the active slab rate."
         />
         <StatCard
           label="Forecast Invoice Total"
@@ -66,6 +69,7 @@ export default function BillEstimate({ readings }: { readings: LiveReading[] }) 
           tone={bill.bill_spike_detected ? 'rose' : 'default'}
           trend={bill.bill_spike_detected ? { value: 25, label: 'Spike' } : undefined}
           subtext="Expected invoice"
+          info="Projected energy × the active slab rate — the same projection the alerts and Budget Guardian use."
         />
       </motion.div>
 

@@ -5,6 +5,7 @@ import api from '../api/client';
 import PageHeader from '../components/ui/PageHeader';
 import { itemVariants } from '../components/ui/PageTransition';
 import AnimatedNumber from '../components/ui/AnimatedNumber';
+import InfoTip from '../components/ui/InfoTip';
 
 interface ScoreItem {
   building_id: string;
@@ -31,11 +32,14 @@ function ratingColor(rating: string) {
   return 'var(--accent-rose)';
 }
 
-function Bar({ label, value, max, color }: { label: string; value: number; max: number; color: string }) {
+function Bar({ label, value, max, color, info }: { label: string; value: number; max: number; color: string; info?: string }) {
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-        <span className="micro-label">{label}</span>
+        <span className="micro-label">
+          {label}
+          {info && <InfoTip text={info} />}
+        </span>
         <span className="mono-data" style={{ fontSize: '0.65625rem', color: 'var(--text-secondary)' }}>
           {value} / {max}
         </span>
@@ -167,9 +171,27 @@ export default function EnergyScorePage() {
 
                   {/* Component bars */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-                    <Bar label="Efficiency (EUI vs benchmark)" value={b.eui_score} max={50} color="var(--brand-primary)" />
-                    <Bar label="Stability (open alerts)" value={b.stability_score} max={25} color="var(--signal)" />
-                    <Bar label="Load factor (steady draw)" value={b.load_score} max={25} color="var(--accent-amber)" />
+                    <Bar
+                      label="Efficiency (EUI vs benchmark)"
+                      value={b.eui_score}
+                      max={50}
+                      color="var(--brand-primary)"
+                      info="Energy per square metre over 30 days, scored against other buildings of the same type."
+                    />
+                    <Bar
+                      label="Stability (open alerts)"
+                      value={b.stability_score}
+                      max={25}
+                      color="var(--signal)"
+                      info="Deducts points for each open alert on this building's meters in the last 30 days."
+                    />
+                    <Bar
+                      label="Load factor (steady draw)"
+                      value={b.load_score}
+                      max={25}
+                      color="var(--accent-amber)"
+                      info="Average vs peak draw from 30 days of metered data — steadier operation scores higher."
+                    />
                   </div>
 
                   {/* Facts */}

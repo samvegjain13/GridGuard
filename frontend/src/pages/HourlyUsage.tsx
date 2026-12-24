@@ -28,6 +28,7 @@ interface FingerprintResponse {
   delta_pct: number | null;
   flagged_hours: number;
   days_observed: number;
+  days_used: number;
 }
 
 export default function HourlyUsage() {
@@ -217,7 +218,7 @@ export default function HourlyUsage() {
               <span style={{ width: 8, height: 8, borderRadius: 2, background: chartTokens.danger, display: 'inline-block' }} /> UNUSUAL HOUR (|z| &gt; 2)
             </span>
             <span className="mono-data" style={{ fontSize: '0.5625rem', color: 'var(--text-tertiary)', letterSpacing: '0.08em' }}>
-              LEARNED FROM {fingerprint.days_observed} DAYS
+              LEARNED FROM {fingerprint.days_used} COMPLETE DAYS
             </span>
           </div>
         )}

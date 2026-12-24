@@ -34,6 +34,29 @@ export default function BasicUsageHistory() {
     { date: '2026-11-28', energy_kwh: 12.3, avg_power_w: 512 },
   ];
 
+  // Stat cards read from the SAME window the chart shows (All 30 Days vs
+  // Last 7 Days), so they can never contradict the graph below.
+  const activeWindow = selectedWeek === 'previous' ? dataToShow.slice(-7) : dataToShow;
+  const windowKwh = activeWindow.reduce((s, d) => s + (d.energy_kwh || 0), 0);
+  const runRate = activeWindow.length > 0 ? windowKwh / activeWindow.length : 0;
+  const topDay = activeWindow.length > 0
+    ? activeWindow.reduce((a, b) => (b.energy_kwh > a.energy_kwh ? b : a))
+    : null;
+  const topDayName = topDay
+    ? new Date(topDay.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long' })
+    : '—';
+  const baseStandbyW = activeWindow.length > 0
+    ? Math.min(...activeWindow.map((d) => d.avg_power_w || 0))
+    : 0;
+  // Week-over-week: last 7 days vs the 7 before them (needs 14 days of data)
+  const wowPct = dataToShow.length >= 14
+    ? (() => {
+        const last7 = dataToShow.slice(-7).reduce((s, d) => s + (d.energy_kwh || 0), 0);
+        const prev7 = dataToShow.slice(-14, -7).reduce((s, d) => s + (d.energy_kwh || 0), 0);
+        return prev7 > 0 ? ((last7 - prev7) / prev7) * 100 : 0;
+      })()
+    : null;
+
   const CustomTooltip = ({ active, payload, label }: any) => {
     if (active && payload && payload.length) {
       return (
@@ -55,35 +78,37 @@ export default function BasicUsageHistory() {
         accentIcon={<Calendar size={14} />}
       />
 
-      {/* Week-over-Week Highlights */}
+      {/* Week-over-Week Highlights — computed from the active chart window */}
       <motion.div variants={itemVariants} style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
         <div className="panel" style={{ padding: '1.25rem' }}>
-          <span className="metric-label">This Week's Run Rate</span>
+          <span className="metric-label">{selectedWeek === 'previous' ? "This Week's Run Rate" : "30-Day Run Rate"}</span>
           <div className="metric-value" style={{ fontSize: '1.5rem', marginTop: 4 }}>
-            84.5 <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>kWh</span>
+            {runRate.toFixed(1)} <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>kWh/day</span>
           </div>
-          <span className="mono-data" style={{ fontSize: '0.71875rem', color: 'var(--accent-emerald)', fontWeight: 600, marginTop: 4, display: 'block' }}>
-            ↓ 4.1% vs previous 7-day period
-          </span>
+          {wowPct != null && (
+            <span className="mono-data" style={{ fontSize: '0.71875rem', color: wowPct <= 0 ? 'var(--accent-emerald)' : 'var(--accent-amber)', fontWeight: 600, marginTop: 4, display: 'block' }}>
+              {wowPct <= 0 ? '↓' : '↑'} {Math.abs(wowPct).toFixed(1)}% vs previous 7-day period
+            </span>
+          )}
         </div>
 
         <div className="panel" style={{ padding: '1.25rem' }}>
           <span className="metric-label">Highest Usage Day</span>
           <div className="metric-value" style={{ fontSize: '1.5rem', color: 'var(--accent-amber)', marginTop: 4 }}>
-            Sunday <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>(14.8 kWh)</span>
+            {topDayName} <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>({topDay ? topDay.energy_kwh.toFixed(1) : '—'} kWh)</span>
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
-            Weekend daytime washing & auxiliary cooling
+            {topDay ? `${topDay.date} · highest in the ${selectedWeek === 'previous' ? 'last 7' : '30'}-day window` : 'No data yet'}
           </span>
         </div>
 
         <div className="panel" style={{ padding: '1.25rem' }}>
           <span className="metric-label">Base Standby Draw</span>
           <div className="metric-value" style={{ fontSize: '1.5rem', color: 'var(--brand-primary)', marginTop: 4 }}>
-            140 <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>W</span>
+            {Math.round(baseStandbyW).toLocaleString('en-IN')} <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>W</span>
           </div>
           <span style={{ fontSize: '0.71875rem', color: 'var(--text-secondary)', marginTop: 4, display: 'block' }}>
-            Healthy refrigerator and electronic standby
+            Lowest daily average in the window
           </span>
         </div>
       </motion.div>
