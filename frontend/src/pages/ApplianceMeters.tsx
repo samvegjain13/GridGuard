@@ -11,15 +11,13 @@ interface Props {
   readings: LiveReading[];
 }
 
-interface ApplianceCard {
+interface CatalogEntry {
   meter_id: string;
   name: string;
   room: string;
-  power_w: number;
   kwh_30d: number;
   cost_inr: number;
   pct: number;
-  running: boolean;
 }
 
 const TARIFF_INR_PER_KWH = 6.5;
@@ -27,7 +25,7 @@ const TARIFF_INR_PER_KWH = 6.5;
 export default function ApplianceMeters({ readings }: Props) {
   const chartTokens = useChartTokens();
   const [buildingId, setBuildingId] = useState<string | null>(null);
-  const [cards, setCards] = useState<ApplianceCard[]>([]);
+  const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
@@ -39,9 +37,13 @@ export default function ApplianceMeters({ readings }: Props) {
     }).catch(() => {});
   }, []);
 
+  // Fetch the catalog ONCE per building — NOT per live-tick. The feed updates
+  // every 30s; with `readings` in the deps a 5-6 s breakdown query would be
+  // cancelled mid-flight on every tick and the page could sit at zeros forever.
   useEffect(() => {
     if (!buildingId) return;
     let cancelled = false;
+    setLoaded(false);
     Promise.all([
       api.get('/meters'),
       api.get(`/analytics/appliance-breakdown?building_id=${buildingId}&days=30`),
@@ -58,31 +60,37 @@ export default function ApplianceMeters({ readings }: Props) {
         ((breakdownRes.data.items || []) as any[]).map((it: any): [string, any] => [it.appliance_id, it])
       );
 
-      const cards: ApplianceCard[] = appliances.map((m: any) => {
+      const entries: CatalogEntry[] = appliances.map((m: any) => {
         const bd = m.appliance_id ? breakdown.get(m.appliance_id) : null;
-        const live = readings.find((r) => r.meter_id === m.id);
         const kwh30 = bd?.energy_kwh ?? 0;
-        // "Running now": live draw is meaningful relative to the meter's own
-        // recent average (live W vs the 30-day average watts for this meter)
-        const avgW = kwh30 * 1000 / 720; // 30d of hours
-        const running = (live?.power_w ?? 0) > Math.max(2.0, avgW * 0.12);
         const roomLabel = String(rooms.get(m.room_id) || '—').replace(/ Meter$/i, '');
         return {
           meter_id: m.id,
           name: (m.label || 'Appliance').replace(/\s+CT$/i, ''),
           room: roomLabel,
-          power_w: live?.power_w ?? 0,
           kwh_30d: Number(kwh30.toFixed(1)),
           cost_inr: Math.round(kwh30 * TARIFF_INR_PER_KWH),
           pct: bd?.percentage ?? 0,
-          running,
         };
       });
-      setCards(cards);
+      setCatalog(entries);
       setLoaded(true);
     }).catch(() => setLoaded(true));
     return () => { cancelled = true; };
-  }, [buildingId, readings]);
+  }, [buildingId]);
+
+  // Live watts are joined at render time — feed ticks re-render the cards
+  // without re-fetching anything.
+  const liveByMeter = new Map(readings.map((r) => [r.meter_id, r.power_w]));
+  const cards = catalog.map((entry) => {
+    const live = liveByMeter.get(entry.meter_id) ?? 0;
+    const avgW = entry.kwh_30d * 1000 / 720; // 30d of hours
+    return {
+      ...entry,
+      power_w: live,
+      running: live > Math.max(2.0, avgW * 0.12),
+    };
+  });
 
   const totalLive = cards.reduce((s, c) => s + c.power_w, 0);
   const total30d = cards.reduce((s, c) => s + c.kwh_30d, 0);
